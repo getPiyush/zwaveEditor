@@ -305,3 +305,60 @@ export interface OpenedProject {
   tracks: Track[];
   patterns: SavedPattern[];
 }
+
+// ---------- Beat generator ----------
+
+/** A chord as a root pitch class (0 = C) and its quality. Mirrors `Chord` in `analysis.rs`. */
+export interface Chord {
+  root: number;
+  minor: boolean;
+}
+
+/** One sung line: a stretch of voice between pauses. */
+export interface Phrase {
+  startSecs: number;
+  endSecs: number;
+}
+
+/** What the beat generator reads from a vocal. Mirrors `VocalAnalysis` in `analysis.rs`. */
+export interface VocalAnalysis {
+  durationSecs: number;
+  bpm: number;
+  /** 0–1: how clearly the vocal pulses at that tempo. */
+  tempoConfidence: number;
+  /** Where the first bar line falls, in seconds from the start of the clip. */
+  downbeatSecs: number;
+  /** Pitch class of the key's tonic, 0 = C. */
+  keyRoot: number;
+  keyMinor: boolean;
+  keyConfidence: number;
+  /** A four-bar progression fitted to what is sung over each bar. */
+  chords: Chord[];
+  /** MIDI notes of the sung range, when any pitch was found. */
+  medianNote: number | null;
+  lowNote: number | null;
+  highNote: number | null;
+  /** Share of the active time with a clear pitch: sung rather than spoken. */
+  voicedRatio: number;
+  /** How strongly the vocal lands on each of the bar's 16 steps, 0–1. */
+  accents: number[];
+  /** Syllable-like onsets per beat while the voice is active. */
+  onsetsPerBeat: number;
+  /** 0–1: share of the accent weight off the main beats. */
+  syncopation: number;
+  /** 0–1: how late the off-beat sixteenths land. */
+  swing: number;
+  loudnessDb: number;
+  phrases: Phrase[];
+  /** How many bars a line usually takes: 1, 2, 4 or 8. */
+  phraseBars: number;
+  /** Groups of lines split by long pauses. */
+  stanzas: number;
+}
+
+/** Where a beat preview starts in the vocal, and how loud the voice is under it. */
+export interface VocalPreview {
+  clipId: number;
+  startSecs: number;
+  gain: number;
+}

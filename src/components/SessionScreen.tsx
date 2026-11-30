@@ -81,6 +81,8 @@ interface Props {
   onNewPattern: () => void;
   onEditPattern: (clipId: number) => void;
   onOpenPattern: (id: string) => void;
+  /** Opens the beat generator with an audio track as the vocal. */
+  onGenerateBeat: (clipId: number) => void;
 }
 
 /**
@@ -143,6 +145,7 @@ export function SessionScreen({
   onBeatChange,
   onNewPattern,
   onEditPattern,
+  onGenerateBeat,
   onOpenPattern,
 }: Props) {
   const { state, position, anticipate } = useTransport();
@@ -811,6 +814,7 @@ export function SessionScreen({
               tuneDrop={tuneDrop}
               beat={beat}
               onTrackEditPattern={beat ? onEditPattern : undefined}
+              onTrackGenerateBeat={beat ? onGenerateBeat : undefined}
               onTrackReorder={onTrackReorder}
             />
           </div>

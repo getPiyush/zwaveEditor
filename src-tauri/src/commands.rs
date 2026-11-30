@@ -12,6 +12,7 @@ use crate::audio::fx::TrackFx;
 use crate::audio::master::MasterBus;
 use crate::audio::pattern::{self, Pattern};
 use crate::audio::recording::{self, Recorder, RecordingSource};
+use crate::audio::analysis::{self, VocalAnalysis};
 use crate::audio::{decode, edit, export, peaks, voice, ClipEntry, ClipStore, Clipboard};
 use crate::workspace::{self, BeatTrack, ProjectSummary, ProjectTrack, SavedPattern, TuneInfo, Workspace};
 
@@ -1148,6 +1149,51 @@ pub fn preview_pattern(pattern: Pattern, engine: State<AudioEngine>) -> Result<(
 #[tauri::command]
 pub fn stop_pattern_preview(engine: State<AudioEngine>) {
     engine.mixer.set_pattern_loop(None);
+}
+
+/// Reads a vocal track for the beat generator: tempo, bar grid, accents, key,
+/// chords and phrasing. A long take takes a moment, so this stays off the UI thread.
+#[tauri::command(async)]
+pub fn analyze_vocal(clip_id: u64, store: State<ClipStore>) -> Result<VocalAnalysis, String> {
+    let audio = store.with(clip_id, |entry| entry.audio.clone())?;
+    analysis::analyze(&audio)
+}
+
+/// Where in a vocal a beat preview starts, and how loud the voice is under it.
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct VocalPreview {
+    pub clip_id: u64,
+    pub start_secs: f64,
+    #[serde(default = "unity_gain")]
+    pub gain: f32,
+}
+
+fn unity_gain() -> f32 {
+    1.0
+}
+
+/// Loops a generated beat like `preview_pattern`, optionally with a stretch of
+/// the vocal mixed under it so the two can be heard together.
+#[tauri::command(async)]
+pub fn preview_beat_with_vocal(
+    pattern: Pattern,
+    vocal: Option<VocalPreview>,
+    store: State<ClipStore>,
+    engine: State<AudioEngine>,
+) -> Result<(), String> {
+    let mut audio = pattern::render(&pattern.truncated(pattern::PREVIEW_BARS))?;
+    if let Some(vocal) = vocal {
+        let source = store.with(vocal.clip_id, |entry| entry.audio.clone())?;
+        // A start before zero is a pickup: the beat's first bar begins before the voice.
+        let start = if vocal.start_secs.is_finite() { vocal.start_secs } else { 0.0 };
+        analysis::mix_vocal(&mut audio, &source, start, vocal.gain.clamp(0.0, 2.0));
+    }
+    if !engine.mixer.is_pattern_looping() {
+        engine.mixer.pause();
+    }
+    engine.mixer.set_pattern_loop(Some(std::sync::Arc::new(audio)));
+    Ok(())
 }
 
 /// A track cannot start before the session does.

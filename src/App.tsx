@@ -35,6 +35,7 @@ import {
   TRANSPARENT_MASTER,
 } from "./lib/beat";
 import { moveItem } from "./lib/useReorder";
+import { BeatGeneratorDialog } from "./components/BeatGeneratorDialog";
 import { PatternDialog } from "./components/PatternDialog";
 import { SessionScreen } from "./components/SessionScreen";
 import type {
@@ -78,12 +79,20 @@ export default function App() {
   const [patterns, setPatterns] = useState<SavedPattern[]>([]);
   const blankCount = useRef(0);
   const copiedCount = useRef(0);
+  // The beat generator, open on this vocal track.
+  const [beatGenClipId, setBeatGenClipId] = useState<number | null>(null);
+  // A track just added in Beat mode, offered to the beat generator as a vocal.
+  const [vocalPrompt, setVocalPrompt] = useState<number | null>(null);
+  const modeRef = useRef(mode);
+  modeRef.current = mode;
 
   const changeMode = useCallback((next: AppMode) => {
     setModeState(next);
     saveMode(next);
     if (next === "editor") {
       setPatternEditor(null);
+      setBeatGenClipId(null);
+      setVocalPrompt(null);
       void stopPatternPreview().catch(() => {});
     }
   }, []);
@@ -127,6 +136,8 @@ export default function App() {
 
     // One state update for the batch, so the mix is published once.
     if (imported.length > 0) setTracks((current) => [...current, ...imported]);
+    // A single file added in Beat mode may well be a vocal to build a beat on.
+    if (imported.length === 1 && modeRef.current === "beat") setVocalPrompt(imported[0].clip.id);
     if (failures.length > 0) {
       setError(
         failures.length === 1
@@ -276,6 +287,7 @@ export default function App() {
       ...current,
       { clip, gain: 1, muted: false, soloed: false, inMaster: true, offset: 0 },
     ]);
+    if (modeRef.current === "beat") setVocalPrompt(clip.id);
   }, []);
 
   /** Adds a blank track, or one holding the clipboard. Returns its id, or null. */
@@ -303,8 +315,6 @@ export default function App() {
 
   const bpmRef = useRef(beat.bpm);
   bpmRef.current = beat.bpm;
-  const modeRef = useRef(mode);
-  modeRef.current = mode;
   const tracksRef = useRef(tracks);
   tracksRef.current = tracks;
   const patternsRef = useRef(patterns);
@@ -427,6 +437,46 @@ export default function App() {
     [adoptPattern],
   );
 
+  /**
+   * Adds a beat from the beat generator: kept as a project pattern, rendered,
+   * and placed under the vocal. Optionally moves the session to its tempo.
+   */
+  const addGeneratedBeat = useCallback(
+    async (beat: { pattern: Pattern; name: string; offset: number; setTempo: boolean }) => {
+      const entry: SavedPattern = {
+        id: newPatternId(),
+        name: beat.name.replace(/ · \d+(\.\d+)? BPM$/, ""),
+        pattern: beat.pattern,
+      };
+      const clip = await renderPattern(beat.pattern, beat.name);
+      patternsRef.current = [...patternsRef.current, entry];
+      setPatterns((current) => [...current, entry]);
+      setTracks((current) => [
+        ...current,
+        {
+          clip,
+          gain: 1,
+          muted: false,
+          soloed: false,
+          inMaster: true,
+          offset: Math.max(0, beat.offset),
+          patternId: entry.id,
+        },
+      ]);
+      if (beat.setTempo) changeBeat({ bpm: beat.pattern.bpm });
+      setError(null);
+    },
+    [changeBeat],
+  );
+
+  const openBeatGenerator = useCallback((clipId: number) => {
+    setVocalPrompt(null);
+    setBeatGenClipId(clipId);
+  }, []);
+
+  const beatGenTrack = tracks.find((t) => t.clip.id === beatGenClipId);
+  const promptTrack = tracks.find((t) => t.clip.id === vocalPrompt);
+
   const openedPattern = patterns.find((p) => p.id === patternEditor?.patternId);
   const linkedTracks = openedPattern ? tracks.filter((t) => t.patternId === openedPattern.id) : [];
 
@@ -493,7 +543,7 @@ export default function App() {
     <SessionScreen
       tracks={tracks}
       patterns={patterns}
-      patternDraftOpen={mode === "beat" && patternEditor !== null}
+      patternDraftOpen={mode === "beat" && (patternEditor !== null || beatGenClipId !== null)}
       onAddFiles={browse}
       onOpenPaths={openPaths}
       onInsertFile={insertFile}
@@ -521,7 +571,34 @@ export default function App() {
       onNewPattern={openNewPattern}
       onEditPattern={openPatternFor}
       onOpenPattern={openSavedPattern}
+      onGenerateBeat={openBeatGenerator}
     />
+    {mode === "beat" && promptTrack && !beatGenTrack && (
+      <div className="beatgen-toast" role="status">
+        <span>
+          Added <strong>{promptTrack.clip.name}</strong>. If it's a vocal, the beat generator can
+          build a beat around it.
+        </span>
+        <button
+          type="button"
+          className="btn btn--small btn--primary"
+          onClick={() => openBeatGenerator(promptTrack.clip.id)}
+        >
+          ✦ Generate a beat
+        </button>
+        <button type="button" className="btn btn--small" onClick={() => setVocalPrompt(null)}>
+          Not now
+        </button>
+      </div>
+    )}
+    {mode === "beat" && beatGenTrack && (
+      <BeatGeneratorDialog
+        track={beatGenTrack}
+        sessionBpm={beat.bpm}
+        onAdd={addGeneratedBeat}
+        onClose={() => setBeatGenClipId(null)}
+      />
+    )}
     {mode === "beat" && patternEditor && (
       <PatternDialog
         initial={patternEditor.pattern}
