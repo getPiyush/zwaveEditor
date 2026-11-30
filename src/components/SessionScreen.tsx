@@ -85,6 +85,8 @@ interface Props {
   onNewPattern: () => void;
   onEditPattern: (clipId: number) => void;
   onOpenPattern: (id: string) => void;
+  /** Opens the beat generator with an audio track as the vocal. */
+  onGenerateBeat: (clipId: number) => void;
   /** Every stem in the session. */
   stems: Stem[];
   /** Names of the stems opened, outermost first; empty at the session's top level. */
@@ -162,6 +164,7 @@ export function SessionScreen({
   onBeatChange,
   onNewPattern,
   onEditPattern,
+  onGenerateBeat,
   onOpenPattern,
   stems,
   stemTrail,
@@ -980,6 +983,7 @@ export function SessionScreen({
               tuneDrop={tuneDrop}
               beat={beat}
               onTrackEditPattern={beat ? onEditPattern : undefined}
+              onTrackGenerateBeat={beat ? onGenerateBeat : undefined}
               onTrackOpenStem={mixingStem ? undefined : onOpenStem}
               onTrackReorder={onTrackReorder}
             />

@@ -1,3 +1,4 @@
+pub mod analysis;
 pub mod decode;
 pub mod edit;
 pub mod engine;

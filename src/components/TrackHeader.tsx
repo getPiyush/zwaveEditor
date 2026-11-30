@@ -19,6 +19,8 @@ interface Props {
   onRename: (name: string) => void;
   /** Beat mode, for tracks made in the pattern editor. */
   onEditPattern?: () => void;
+  /** Beat mode, for audio tracks: opens the beat generator on this one as the vocal. */
+  onGenerateBeat?: () => void;
   /** For stem tracks: opens the stem to work on the tracks inside it. */
   onOpenStem?: () => void;
   /** Beat mode's tempo, so delay times can land on the grid. */
@@ -36,6 +38,7 @@ export function TrackHeader({
   onUndo,
   onRename,
   onEditPattern,
+  onGenerateBeat,
   onOpenStem,
   bpm,
 }: Props) {
@@ -195,6 +198,17 @@ export function TrackHeader({
             aria-label={`Edit the pattern ${clip.name}`}
           >
             ▦
+          </button>
+        )}
+        {onGenerateBeat && (
+          <button
+            type="button"
+            className="track__icon track__beatgen"
+            onClick={onGenerateBeat}
+            title="Generate a beat for this vocal"
+            aria-label={`Generate a beat for ${clip.name}`}
+          >
+            ✦
           </button>
         )}
         {onOpenStem && (

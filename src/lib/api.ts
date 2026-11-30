@@ -22,6 +22,8 @@ import type {
   Track,
   TransportState,
   TuneInfo,
+  VocalAnalysis,
+  VocalPreview,
   WorkspaceInfo,
 } from "../types";
 
@@ -554,4 +556,17 @@ export function previewPattern(pattern: Pattern): Promise<void> {
 /** Silences the pattern loop started by `previewPattern`. */
 export function stopPatternPreview(): Promise<void> {
   return invoke("stop_pattern_preview");
+}
+
+/** Reads a vocal track for the beat generator: tempo, bar grid, accents, key, chords and lines. */
+export function analyzeVocal(clipId: number): Promise<VocalAnalysis> {
+  return invoke<VocalAnalysis>("analyze_vocal", { clipId });
+}
+
+/**
+ * Loops a generated beat like `previewPattern`, with a stretch of the vocal
+ * mixed under it when `vocal` is given. Call again to swap the loop.
+ */
+export function previewBeatWithVocal(pattern: Pattern, vocal: VocalPreview | null): Promise<void> {
+  return invoke("preview_beat_with_vocal", { pattern, vocal });
 }

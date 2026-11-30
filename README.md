@@ -96,6 +96,15 @@ Beat mode adds:
 - **Project patterns** — every pattern added to a session is kept in the project and saved with it, even after its tracks are removed. The **Patterns** menu in the toolbar reopens any of them: **Add to session** places it again, and if you changed the grid the result is kept as a new pattern, leaving the original as it was. ▦ on a track updates its pattern and every track made from it.
 - **From another project** — *Add Track* can bring in a single track or beat from any saved project. A track comes as it was saved; a beat is rendered at its own tempo and joins this project's patterns, so it can be edited here.
 
+### Beat generator
+
+Builds a beat around a vocal. In Beat mode, adding a single file or a recording offers **✦ Generate a beat**, and the ✦ button on any audio track opens it too.
+
+- **Analysis** — the vocal is read in Rust (`audio/analysis.rs`): its tempo, to a hundredth of a BPM, snapping to a whole number when the take was clearly sung to one; where its bars fall; which sixteenths of the bar it leans on; how dense and syncopated the flow is; the key, and a four-bar chord progression fitted to what is sung over each bar; the sung range; and how its lines and verses are laid out. A three-minute take takes about a quarter of a second in a release build.
+- **Variations** — up to **5** beats (choose 1–5), ranked by how well each style suits the vocal: boom bap, trap, lo-fi, R&B soul, Afro groove, desi groove and cinematic. Each uses the built-in voices and bends to the vocal: the kick locks to its strongest syllables, hats and melodies leave room where it is busy, bass and chords follow the fitted progression, melodies sit clear of its range, a fill marks the end of each line, and the swing leans towards its own. **↻ Regenerate** picks different instruments and details.
+- **Preview** — each variation loops on its own or, by default, with the vocal mixed under it, starting at the vocal's first line. Tempo can be overridden (with ½× and 2× for half and double time), and if the beat feels off, **Grid ◀ ½ beat ▶** moves the bar line.
+- **Add selected beat** — the chosen beat is rendered as its own track, lined up under the vocal's first bar and long enough to cover it, and kept in the project's patterns, so ▦ opens it in the pattern editor. If its tempo differs from the session's, the session can follow it.
+
 The voices are generated in `audio/synth.rs` — no sample files ship with the app, so there is nothing to license.
 
 ## How it is put together
@@ -108,6 +117,7 @@ src/                      React + TypeScript UI (this is what mobile will reuse)
   lib/api.ts              the only place that calls into Rust
   lib/useTransport.ts     follows the engine's playhead
   lib/waveform.ts         canvas drawing and view maths
+  lib/beatGen.ts          beat generator: vocal analysis -> up to 5 beat patterns
 src-tauri/src/
   audio/decode.rs         any container/codec -> planar f32
   audio/peaks.rs          samples -> (min, max, rms) buckets
@@ -117,6 +127,7 @@ src-tauri/src/
   audio/master.rs         master bus: gain and limiter (beat mode)
   audio/synth.rs          built-in drum and chime voices (beat mode)
   audio/pattern.rs        step pattern -> clip renderer (beat mode)
+  audio/analysis.rs       vocal analysis for the beat generator (beat mode)
   audio/mod.rs            ClipStore (decoded audio, undo history) and Clipboard
   workspace.rs            the workspace folder: tunes library and saved projects
   commands.rs             import / peaks / mix / transport / edit / clipboard / export
