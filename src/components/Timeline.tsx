@@ -88,6 +88,8 @@ interface Props {
   onTrackEditPattern?: (clipId: number) => void;
   /** Beat mode: opens the beat generator with an audio track as the vocal. */
   onTrackGenerateBeat?: (clipId: number) => void;
+  /** Opens a stem track to work on the tracks inside it. */
+  onTrackOpenStem?: (clipId: number) => void;
   onTrackReorder: (from: number, slot: number) => void;
 }
 
@@ -115,6 +117,7 @@ export function Timeline({
   beat,
   onTrackEditPattern,
   onTrackGenerateBeat,
+  onTrackOpenStem,
   onTrackReorder,
 }: Props) {
   const rootRef = useRef<HTMLDivElement>(null);
@@ -457,6 +460,11 @@ export function Timeline({
                 onGenerateBeat={
                   onTrackGenerateBeat && !track.patternId
                     ? () => onTrackGenerateBeat(track.clip.id)
+                    : undefined
+                }
+                onOpenStem={
+                  onTrackOpenStem && track.stemId
+                    ? () => onTrackOpenStem(track.clip.id)
                     : undefined
                 }
               />
