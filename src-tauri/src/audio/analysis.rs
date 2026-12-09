@@ -50,6 +50,7 @@ const STEPS_PER_BAR: usize = 16;
 
 /// A chord as a root pitch class (0 = C) and its quality.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[cfg_attr(test, derive(ts_rs::TS), ts(export))]
 #[serde(rename_all = "camelCase")]
 pub struct Chord {
     pub root: u8,
@@ -58,6 +59,7 @@ pub struct Chord {
 
 /// One sung line: a stretch of voice between pauses.
 #[derive(Debug, Clone, Copy, PartialEq, Serialize)]
+#[cfg_attr(test, derive(ts_rs::TS), ts(export))]
 #[serde(rename_all = "camelCase")]
 pub struct Phrase {
     pub start_secs: f64,
@@ -66,6 +68,7 @@ pub struct Phrase {
 
 /// What the beat generator needs to know about a vocal.
 #[derive(Debug, Clone, Serialize)]
+#[cfg_attr(test, derive(ts_rs::TS), ts(export))]
 #[serde(rename_all = "camelCase")]
 pub struct VocalAnalysis {
     pub duration_secs: f64,

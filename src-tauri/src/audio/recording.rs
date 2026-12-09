@@ -21,6 +21,7 @@ const TRIM_TAIL_SECONDS: f64 = 0.02;
 
 /// Where a take comes from.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Deserialize)]
+#[cfg_attr(test, derive(ts_rs::TS), ts(export))]
 #[serde(rename_all = "camelCase")]
 pub enum RecordingSource {
     /// The default input device, usually the microphone.

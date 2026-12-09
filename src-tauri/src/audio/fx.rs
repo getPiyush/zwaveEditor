@@ -36,6 +36,7 @@ const MAX_TAIL_SECONDS: f64 = 12.0;
 
 /// A track's effect settings, as the UI sends and the project stores them.
 #[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(test, derive(ts_rs::TS), ts(export))]
 #[serde(rename_all = "camelCase")]
 pub struct TrackFx {
     /// Room size, 0 to 1. 0 turns the reverb off.

@@ -536,7 +536,10 @@ export function generateBeats(a: VocalAnalysis, options: GenerateOptions): BeatV
     fit: Math.min(1, (tempoFit(bpm, spec.tempo) * 0.7 + spec.bonus(a) + rng() * 0.08) / 1.2),
   })).sort((x, y) => y.fit - x.fit);
 
-  const chords = a.chords.length >= 4 ? a.chords.slice(0, 4) : a.chords.length ? [...a.chords, ...a.chords, ...a.chords, ...a.chords].slice(0, 4) : [{ root: a.keyRoot, minor: a.keyMinor }];
+  // Always four, one per bar of the cycle: the styles index them by bar % 4.
+  // With none found (a spoken vocal, say), the key's own chord fills the cycle.
+  const found = a.chords.length > 0 ? a.chords : [{ root: a.keyRoot, minor: a.keyMinor }];
+  const chords = Array.from({ length: 4 }, (_, i) => found[i % found.length]);
   const high = a.highNote ?? 67;
   const low = a.lowNote ?? 55;
   // Above the voice if there is room, otherwise below it.

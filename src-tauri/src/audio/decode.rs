@@ -3,6 +3,7 @@
 //! Everything downstream (peaks, playback, editing) works on planar f32, so this
 //! is the single place that has to know about container and codec specifics.
 
+use super::progress::Progress;
 use std::fs::File;
 use std::path::Path;
 
@@ -40,7 +41,15 @@ impl DecodedAudio {
 }
 
 pub fn decode_file(path: &Path) -> Result<DecodedAudio, String> {
-    let file = File::open(path).map_err(|e| format!("could not open file: {e}"))?;
+    decode_file_with(path, &Progress::none())
+}
+
+/// `decode_file`, reporting how far through the file it is, and stopping if cancelled.
+pub fn decode_file_with(path: &Path, progress: &Progress) -> Result<DecodedAudio, String> {
+    let file = File::open(path).map_err(|e| match e.kind() {
+        std::io::ErrorKind::NotFound => crate::error::file_missing(path),
+        _ => format!("could not open file: {e}"),
+    })?;
     let stream = MediaSourceStream::new(Box::new(file), Default::default());
 
     // The extension is only a hint; symphonia still probes the actual bytes.
@@ -81,6 +90,8 @@ pub fn decode_file(path: &Path) -> Result<DecodedAudio, String> {
         .make(&params, &DecoderOptions::default())
         .map_err(|e| format!("no decoder available for this format: {e}"))?;
 
+    // The length, if the file says; without it, progress can only be checked, not shown.
+    let total_frames = params.n_frames.unwrap_or(0);
     let mut sample_rate = params.sample_rate.unwrap_or(0);
     let mut channels: Vec<Vec<f32>> = Vec::new();
     // Reused across packets; allocated once the first decoded frame reveals the spec.
@@ -101,6 +112,11 @@ pub fn decode_file(path: &Path) -> Result<DecodedAudio, String> {
 
         if packet.track_id() != track_id {
             continue;
+        }
+        if total_frames > 0 {
+            progress.set(packet.ts() as f32 / total_frames as f32)?;
+        } else {
+            progress.check()?;
         }
 
         match decoder.decode(&packet) {

@@ -14,22 +14,29 @@ use std::f32::consts::PI;
 use serde::Deserialize;
 
 use super::decode::DecodedAudio;
+use super::progress::Progress;
 
 /// Which stages to run. A missing (`None`/`false`) stage is skipped, so the UI
 /// can send a single tool or the whole preset through the same command.
 #[derive(Debug, Clone, Default, Deserialize)]
+#[cfg_attr(test, derive(ts_rs::TS), ts(export))]
 #[serde(rename_all = "camelCase")]
 pub struct VoiceChain {
     /// High-pass cutoff in Hz, removing rumble, handling noise and plosive thumps.
+    #[cfg_attr(test, ts(optional))]
     pub high_pass_hz: Option<f32>,
     /// Noise reduction strength, 0..=1.
+    #[cfg_attr(test, ts(optional))]
     pub denoise: Option<f32>,
     /// De-esser amount, 0..=1.
+    #[cfg_attr(test, ts(optional))]
     pub de_ess: Option<f32>,
     /// Presence boost around 3.5 kHz, in dB.
+    #[cfg_attr(test, ts(optional))]
     pub clarity_db: Option<f32>,
     /// Compress and normalise to an even, broadcast-style level.
     #[serde(default)]
+    #[cfg_attr(test, ts(as = "Option<bool>", optional))]
     pub level: bool,
 }
 
@@ -63,6 +70,17 @@ pub fn enhance(
     end: usize,
     chain: &VoiceChain,
 ) -> Result<DecodedAudio, String> {
+    enhance_with(audio, start, end, chain, &Progress::none())
+}
+
+/// `enhance`, reporting progress stage by stage and stopping if cancelled.
+pub fn enhance_with(
+    audio: &DecodedAudio,
+    start: usize,
+    end: usize,
+    chain: &VoiceChain,
+    progress: &Progress,
+) -> Result<DecodedAudio, String> {
     if end <= start {
         return Err("nothing is selected".to_string());
     }
@@ -77,10 +95,28 @@ pub fn enhance(
     let mut segment: Vec<Vec<f32>> =
         audio.channels.iter().map(|c| c[start..end].to_vec()).collect();
 
+    // Each stage chosen gets an equal share of the bar; noise reduction, by far
+    // the slowest, reports channel by channel within its share.
+    let stages = [
+        chain.high_pass_hz.is_some(),
+        chain.denoise.is_some(),
+        chain.de_ess.is_some(),
+        chain.clarity_db.is_some(),
+        chain.level,
+    ];
+    let count = stages.iter().filter(|on| **on).count();
+    let mut done = 0;
+    let mut next_stage = || {
+        let stage = progress.share(done, count);
+        done += 1;
+        stage
+    };
+
     if let Some(hz) = chain.high_pass_hz {
         // Two cascaded Butterworth sections: 24 dB/octave, steep enough to
         // remove rumble without thinning the voice above the cutoff.
         let hz = hz.clamp(20.0, 400.0);
+        next_stage().check()?;
         for ch in &mut segment {
             Biquad::high_pass(rate, hz, 0.541).run(ch);
             Biquad::high_pass(rate, hz, 1.307).run(ch);
@@ -88,15 +124,20 @@ pub fn enhance(
     }
     if let Some(strength) = chain.denoise {
         let strength = strength.clamp(0.0, 1.0);
-        for ch in &mut segment {
+        let stage = next_stage();
+        let channels = segment.len();
+        for (index, ch) in segment.iter_mut().enumerate() {
+            stage.set(index as f32 / channels as f32)?;
             denoise(ch, rate, strength);
         }
     }
     if let Some(amount) = chain.de_ess {
+        next_stage().check()?;
         de_ess(&mut segment, rate, amount.clamp(0.0, 1.0));
     }
     if let Some(db) = chain.clarity_db {
         let db = db.clamp(-12.0, 12.0);
+        next_stage().check()?;
         for ch in &mut segment {
             Biquad::peaking(rate, 3500.0, 0.8, db).run(ch);
             // A little "air" alongside the presence, half as much.
@@ -104,8 +145,10 @@ pub fn enhance(
         }
     }
     if chain.level {
+        next_stage().check()?;
         level(&mut segment, rate);
     }
+    progress.check()?;
 
     let fade = ((rate * 0.005) as usize).min((end - start) / 2);
     let channels = audio

@@ -1,5 +1,6 @@
 //! Writing audio back out to disk.
 
+use super::progress::Progress;
 use std::path::Path;
 use std::sync::Arc;
 
@@ -11,6 +12,7 @@ use super::fx::{FxState, TrackFx};
 use super::master::{Limiter, MasterBus};
 
 #[derive(Debug, Clone, Copy, Deserialize)]
+#[cfg_attr(test, derive(ts_rs::TS), ts(export))]
 #[serde(rename_all = "camelCase")]
 pub enum BitDepth {
     Int16,
@@ -35,6 +37,17 @@ pub fn write_wav(
     sample_rate: u32,
     depth: BitDepth,
 ) -> Result<(), String> {
+    write_wav_with(path, channels, sample_rate, depth, &Progress::none())
+}
+
+/// `write_wav`, reporting progress and stopping if cancelled.
+pub fn write_wav_with(
+    path: &Path,
+    channels: &[Vec<f32>],
+    sample_rate: u32,
+    depth: BitDepth,
+    progress: &Progress,
+) -> Result<(), String> {
     if channels.is_empty() || channels[0].is_empty() {
         return Err("there is no audio to write".to_string());
     }
@@ -52,6 +65,7 @@ pub fn write_wav(
     let frames = channels.iter().map(|c| c.len()).min().unwrap_or(0);
 
     for frame in 0..frames {
+        progress.tick(frame, frames)?;
         for channel in channels {
             let value = channel[frame].clamp(-1.0, 1.0);
             let result = match depth {
@@ -98,23 +112,41 @@ pub fn render_master_with(
 /// `render_master_with`, running each track through its effects as playback
 /// does. The file runs on until the last reverb or echo has died away.
 pub fn render_master_fx(tracks: &[FxSource], sample_rate: u32, master: MasterBus) -> Vec<Vec<f32>> {
-    let master = master.sanitized();
-    let [mut left, mut right] = mix_fx(tracks, sample_rate);
+    render_master_fx_with(tracks, sample_rate, master, &Progress::none()).expect("never cancelled")
+}
 
+/// `render_master_fx`, reporting progress and stopping if cancelled.
+pub fn render_master_fx_with(
+    tracks: &[FxSource],
+    sample_rate: u32,
+    master: MasterBus,
+    progress: &Progress,
+) -> Result<Vec<Vec<f32>>, String> {
+    let master = master.sanitized();
+    let [mut left, mut right] = mix_fx_with(tracks, sample_rate, &progress.part(0.0, 0.9))?;
+
+    let through_bus = progress.part(0.9, 1.0);
+    let frames = left.len();
     let mut limiter = Limiter::new(sample_rate as f64);
-    for (l, r) in left.iter_mut().zip(right.iter_mut()) {
+    for (frame, (l, r)) in left.iter_mut().zip(right.iter_mut()).enumerate() {
+        through_bus.tick(frame, frames)?;
         let (bl, br) = master.apply(*l, *r, &mut limiter);
         *l = bl.clamp(-1.0, 1.0);
         *r = br.clamp(-1.0, 1.0);
     }
 
-    vec![left, right]
+    Ok(vec![left, right])
 }
 
 /// Sums the tracks, each through its effects, into one stereo pair at
 /// `sample_rate`, with no master bus and no clipping: a stem's mixdown keeps
 /// its peaks, so its own track volume can still bring them down.
 pub fn mix_fx(tracks: &[FxSource], sample_rate: u32) -> [Vec<f32>; 2] {
+    mix_fx_with(tracks, sample_rate, &Progress::none()).expect("never cancelled")
+}
+
+/// `mix_fx`, reporting progress track by track and stopping if cancelled.
+pub fn mix_fx_with(tracks: &[FxSource], sample_rate: u32, progress: &Progress) -> Result<[Vec<f32>; 2], String> {
     let tracks: Vec<FxSource> = tracks
         .iter()
         .map(|(audio, gain, offset, fx)| {
@@ -133,12 +165,15 @@ pub fn mix_fx(tracks: &[FxSource], sample_rate: u32) -> [Vec<f32>; 2] {
     let mut left = vec![0.0f32; frames];
     let mut right = vec![0.0f32; frames];
 
-    for (audio, gain, offset, fx) in &tracks {
+    let count = tracks.len();
+    for (index, (audio, gain, offset, fx)) in tracks.iter().enumerate() {
+        let this_track = progress.share(index, count);
         let source_rate = audio.sample_rate as f64;
         let mut state = fx.map(|_| FxState::new(sample_rate as f64));
         // Nothing to read before the track starts.
         let first = ((offset * sample_rate as f64).floor() as usize).min(frames);
         for frame in first..frames {
+            this_track.tick(frame - first, frames - first)?;
             let position = (frame as f64 / sample_rate as f64 - offset) * source_rate;
             let l = sample_at(&audio.channels[0], position) * gain;
             let r = if audio.channels.len() > 1 {
@@ -155,7 +190,7 @@ pub fn mix_fx(tracks: &[FxSource], sample_rate: u32) -> [Vec<f32>; 2] {
         }
     }
 
-    [left, right]
+    Ok([left, right])
 }
 
 #[cfg(test)]

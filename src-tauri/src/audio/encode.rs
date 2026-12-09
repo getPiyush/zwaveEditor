@@ -2,6 +2,7 @@
 //!
 //! Every encoder takes planar `f32` channels in -1..1, like `write_wav`.
 
+use super::progress::{is_cancelled, Progress};
 use std::fs::File;
 use std::io::{BufWriter, Write};
 use std::num::{NonZeroU32, NonZeroU8};
@@ -10,10 +11,11 @@ use std::path::Path;
 use serde::Deserialize;
 
 use super::engine::sample_at;
-use super::export::{write_wav, BitDepth};
+use super::export::{write_wav_with, BitDepth};
 
 /// What an export is written as. Sent by the UI as `{ kind, ... }`.
 #[derive(Debug, Clone, Copy, Deserialize)]
+#[cfg_attr(test, derive(ts_rs::TS), ts(export))]
 #[serde(tag = "kind", rename_all = "camelCase", rename_all_fields = "camelCase")]
 pub enum ExportFormat {
     Wav { bit_depth: BitDepth },
@@ -47,16 +49,32 @@ pub fn write_audio(
     sample_rate: u32,
     format: ExportFormat,
 ) -> Result<(), String> {
+    write_audio_with(path, channels, sample_rate, format, &Progress::none())
+}
+
+/// `write_audio`, reporting progress and stopping if cancelled. A cancelled
+/// export leaves no half-written file behind.
+pub fn write_audio_with(
+    path: &Path,
+    channels: &[Vec<f32>],
+    sample_rate: u32,
+    format: ExportFormat,
+    progress: &Progress,
+) -> Result<(), String> {
     if channels.is_empty() || channels[0].is_empty() {
         return Err("there is no audio to write".to_string());
     }
-    match format {
-        ExportFormat::Wav { bit_depth } => write_wav(path, channels, sample_rate, bit_depth),
-        ExportFormat::Flac { bit_depth } => write_flac(path, channels, sample_rate, bit_depth),
-        ExportFormat::Mp3 { kbps } => write_mp3(path, &at_most_stereo(channels), sample_rate, kbps),
-        ExportFormat::Aac { kbps } => write_aac(path, &at_most_stereo(channels), sample_rate, kbps),
-        ExportFormat::Ogg { quality } => write_ogg(path, channels, sample_rate, quality),
+    let written = match format {
+        ExportFormat::Wav { bit_depth } => write_wav_with(path, channels, sample_rate, bit_depth, progress),
+        ExportFormat::Flac { bit_depth } => write_flac(path, channels, sample_rate, bit_depth, progress),
+        ExportFormat::Mp3 { kbps } => write_mp3(path, &at_most_stereo(channels), sample_rate, kbps, progress),
+        ExportFormat::Aac { kbps } => write_aac(path, &at_most_stereo(channels), sample_rate, kbps, progress),
+        ExportFormat::Ogg { quality } => write_ogg(path, channels, sample_rate, quality, progress),
+    };
+    if written.as_ref().is_err_and(|e| is_cancelled(e)) {
+        let _ = std::fs::remove_file(path);
     }
+    written
 }
 
 /// MP3 and AAC only carry mono or stereo; anything wider keeps its first two channels.
@@ -98,7 +116,11 @@ fn write_flac(
     channels: &[Vec<f32>],
     sample_rate: u32,
     depth: BitDepth,
+    progress: &Progress,
 ) -> Result<(), String> {
+    // The encoder takes the whole clip in one call, so there is nothing to
+    // report until it is done; it can only be stopped before it starts.
+    progress.check()?;
     use flacenc::component::BitRepr;
     use flacenc::error::Verify;
 
@@ -154,7 +176,7 @@ fn mp3_bitrate(kbps: u32) -> mp3lame_encoder::Bitrate {
     }
 }
 
-fn write_mp3(path: &Path, channels: &[Vec<f32>], sample_rate: u32, kbps: u32) -> Result<(), String> {
+fn write_mp3(path: &Path, channels: &[Vec<f32>], sample_rate: u32, kbps: u32, progress: &Progress) -> Result<(), String> {
     use mp3lame_encoder::{Builder, DualPcm, FlushNoGap, MonoPcm, Quality};
 
     // MP3 tops out at 48 kHz.
@@ -185,6 +207,7 @@ fn write_mp3(path: &Path, channels: &[Vec<f32>], sample_rate: u32, kbps: u32) ->
     let frames = channels[0].len();
     let mut start = 0;
     while start < frames {
+        progress.set(start as f32 / frames as f32)?;
         let end = (start + CHUNK).min(frames);
         buffer.clear();
         buffer.reserve(mp3_buffer_size(end - start));
@@ -216,7 +239,7 @@ fn mp3_buffer_size(samples: usize) -> usize {
     samples * 5 / 4 + 7200
 }
 
-fn write_aac(path: &Path, channels: &[Vec<f32>], sample_rate: u32, kbps: u32) -> Result<(), String> {
+fn write_aac(path: &Path, channels: &[Vec<f32>], sample_rate: u32, kbps: u32, progress: &Progress) -> Result<(), String> {
     use fdk_aac::enc::{AudioObjectType, BitRate, ChannelMode, Encoder, EncoderParams, Transport};
 
     // AAC tops out at 96 kHz.
@@ -258,6 +281,7 @@ fn write_aac(path: &Path, channels: &[Vec<f32>], sample_rate: u32, kbps: u32) ->
     let chunk = frame_length * count;
     let mut position = 0;
     while position < pcm.len() {
+        progress.set(position as f32 / pcm.len() as f32)?;
         let end = (position + chunk).min(pcm.len());
         let result = encoder
             .encode(&pcm[position..end], &mut buffer)
@@ -271,7 +295,7 @@ fn write_aac(path: &Path, channels: &[Vec<f32>], sample_rate: u32, kbps: u32) ->
     out.flush().map_err(write_err)
 }
 
-fn write_ogg(path: &Path, channels: &[Vec<f32>], sample_rate: u32, quality: f32) -> Result<(), String> {
+fn write_ogg(path: &Path, channels: &[Vec<f32>], sample_rate: u32, quality: f32, progress: &Progress) -> Result<(), String> {
     use vorbis_rs::{VorbisBitrateManagementStrategy, VorbisEncoderBuilder};
 
     let rate = NonZeroU32::new(sample_rate).ok_or("the sample rate is zero")?;
@@ -289,6 +313,7 @@ fn write_ogg(path: &Path, channels: &[Vec<f32>], sample_rate: u32, quality: f32)
     const CHUNK: usize = 4096;
     let mut start = 0;
     while start < frames {
+        progress.set(start as f32 / frames as f32)?;
         let end = (start + CHUNK).min(frames);
         let block: Vec<&[f32]> = channels.iter().map(|c| &c[start..end]).collect();
         encoder

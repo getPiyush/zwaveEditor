@@ -1,9 +1,11 @@
 import { formatTime } from "../lib/format";
+import type { Playhead } from "../lib/playhead";
+import { PlayheadText } from "./PlayheadText";
 import type { TransportState } from "../types";
 
 interface Props {
   state: TransportState;
-  position: number;
+  playhead: Playhead;
   duration: number;
   onPlayPause: () => void;
   onStop: () => void;
@@ -20,7 +22,7 @@ interface Props {
 
 export function TransportBar({
   state,
-  position,
+  playhead,
   duration,
   onPlayPause,
   onStop,
@@ -72,7 +74,7 @@ export function TransportBar({
           </div>
 
           <div className="transport__time">
-            <span className="transport__position">{formatTime(position)}</span>
+            <span className="transport__position"><PlayheadText playhead={playhead} /></span>
             <span className="transport__duration">/ {formatTime(duration)}</span>
           </div>
 

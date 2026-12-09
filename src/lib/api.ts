@@ -1,6 +1,31 @@
-import { invoke } from "@tauri-apps/api/core";
+import { invoke as tauriInvoke } from "@tauri-apps/api/core";
+import { listen } from "@tauri-apps/api/event";
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import { open, save } from "@tauri-apps/plugin-dialog";
+
+import type { MenuItemState } from "../bindings/MenuItemState";
+import type { ProjectTrackSetting } from "../bindings/ProjectTrackSetting";
+import type { StemSetting } from "../bindings/StemSetting";
+import type { TrackSetting } from "../bindings/TrackSetting";
+import type { RecoveryInfo } from "../bindings/RecoveryInfo";
+import type { VoiceChain } from "../bindings/VoiceChain";
+import type { ErrorKind } from "../bindings/ErrorKind";
+import { CommandError, isErrorData } from "./errors";
+import { isRunningInTauri } from "./tauri";
+
+export type { ErrorKind, MenuItemState, RecoveryInfo, VoiceChain };
+export { CommandError, errorKind } from "./errors";
+
+/** Calls a Rust command; a failure rejects with a `CommandError`. */
+async function invoke<T>(command: string, args?: Record<string, unknown>): Promise<T> {
+  try {
+    return await tauriInvoke<T>(command, args);
+  } catch (err) {
+    if (isErrorData(err)) throw new CommandError(err.kind, err.message);
+    throw err;
+  }
+}
+
 
 import type {
   ClipInfo,
@@ -65,8 +90,12 @@ export async function pickAudioFiles(): Promise<string[]> {
   return typeof selected === "string" ? [selected] : [];
 }
 
-export function importAudio(path: string): Promise<ClipInfo> {
-  return invoke<ClipInfo>("import_audio", { path });
+/**
+ * Long commands take an optional `job`: an id from `runJob`, under which they
+ * report progress and can be cancelled. A cancelled one fails with "cancelled".
+ */
+export function importAudio(path: string, job?: number): Promise<ClipInfo> {
+  return invoke<ClipInfo>("import_audio", { path, job: job ?? null });
 }
 
 export function getPeaks(
@@ -97,7 +126,7 @@ export function closeClip(clipId: number): Promise<void> {
  * A track is silent if it is muted, left out of the master, or another track
  * is soloed.
  */
-function mixSettings(tracks: Track[]) {
+function mixSettings(tracks: Track[]): TrackSetting[] {
   const anySoloed = tracks.some((track) => track.soloed);
   return tracks.map((track) => ({
     clipId: track.clip.id,
@@ -109,8 +138,8 @@ function mixSettings(tracks: Track[]) {
 }
 
 /** Mixes tracks down into a new clip, for a stem's track. */
-export function renderMix(tracks: Track[], name: string): Promise<ClipInfo> {
-  return invoke<ClipInfo>("render_mix", { tracks: mixSettings(tracks), name });
+export function renderMix(tracks: Track[], name: string, job?: number): Promise<ClipInfo> {
+  return invoke<ClipInfo>("render_mix", { tracks: mixSettings(tracks), name, job: job ?? null });
 }
 
 export function setMix(tracks: Track[]): Promise<void> {
@@ -167,6 +196,11 @@ export function undoEdit(clipId: number): Promise<ClipInfo> {
   return invoke<ClipInfo>("undo_edit", { clipId });
 }
 
+/** Puts back the version of a clip the last undo took away. */
+export function redoEdit(clipId: number): Promise<ClipInfo> {
+  return invoke<ClipInfo>("redo_edit", { clipId });
+}
+
 /** Asks where to save a single file. Returns null if the user cancelled. */
 export async function pickSavePath(
   defaultName: string,
@@ -190,8 +224,9 @@ export function exportTracks(
   clipIds: number[],
   directory: string,
   format: ExportFormat,
+  job?: number,
 ): Promise<string[]> {
-  return invoke<string[]>("export_tracks", { clipIds, directory, format });
+  return invoke<string[]>("export_tracks", { clipIds, directory, format, job: job ?? null });
 }
 
 /** Mixes the selected tracks down to one stereo file. */
@@ -200,12 +235,14 @@ export function exportMaster(
   path: string,
   format: ExportFormat,
   master?: MasterBus,
+  job?: number,
 ): Promise<string> {
   return invoke<string>("export_master", {
     tracks: mixSettings(tracks),
     path,
     format,
     master: master ?? null,
+    job: job ?? null,
   });
 }
 
@@ -293,15 +330,6 @@ export function adjustVolume(
   });
 }
 
-/** Which voice tools to run; omitted ones are skipped. Mirrors `voice::VoiceChain`. */
-export interface VoiceChain {
-  highPassHz?: number;
-  denoise?: number;
-  deEss?: number;
-  clarityDb?: number;
-  level?: boolean;
-}
-
 /** The one-click "Enhance voice" settings. */
 export const VOICE_PRESET: VoiceChain = {
   highPassHz: 80,
@@ -316,8 +344,9 @@ export function enhanceVoice(
   start: number,
   end: number,
   chain: VoiceChain,
+  job?: number,
 ): Promise<ClipInfo> {
-  return invoke<ClipInfo>("enhance_voice", { clipId, startSecs: start, endSecs: end, chain });
+  return invoke<ClipInfo>("enhance_voice", { clipId, startSecs: start, endSecs: end, chain, job: job ?? null });
 }
 
 export function fadeIn(clipId: number, start: number, end: number): Promise<ClipInfo> {
@@ -365,8 +394,8 @@ export function invertRange(clipId: number, start: number, end: number): Promise
 }
 
 /** Joins a whole audio file onto a clip, before its start or after its end. */
-export function insertAudioFile(clipId: number, path: string, atEnd: boolean): Promise<ClipInfo> {
-  return invoke<ClipInfo>("insert_audio_file", { clipId, path, atEnd });
+export function insertAudioFile(clipId: number, path: string, atEnd: boolean, job?: number): Promise<ClipInfo> {
+  return invoke<ClipInfo>("insert_audio_file", { clipId, path, atEnd, job: job ?? null });
 }
 
 export function getWorkspace(): Promise<WorkspaceInfo> {
@@ -415,31 +444,72 @@ export function previewState(): Promise<PreviewState> {
   return invoke<PreviewState>("preview_state");
 }
 
+/** Tracks as the backend stages them for a project. */
+function stagedTracks(list: Track[]): ProjectTrackSetting[] {
+  return list.map((track) => ({
+    clipId: track.clip.id,
+    gain: track.gain,
+    muted: track.muted,
+    soloed: track.soloed,
+    inMaster: track.inMaster,
+    offsetSecs: track.offset,
+    patternId: track.patternId,
+    fx: track.fx ?? null,
+    stemId: track.stemId ?? null,
+  }));
+}
+
+function stagedStems(stems: Stem[]): StemSetting[] {
+  return stems.map((stem) => ({ id: stem.id, name: stem.name, tracks: stagedTracks(stem.tracks) }));
+}
+
 /** Saves the session into the workspace. Returns the project's folder. */
 export function saveProject(
   name: string,
   tracks: Track[],
   patterns: SavedPattern[],
   stems: Stem[] = [],
+  job?: number,
 ): Promise<string> {
-  const staged = (list: Track[]) =>
-    list.map((track) => ({
-      clipId: track.clip.id,
-      gain: track.gain,
-      muted: track.muted,
-      soloed: track.soloed,
-      inMaster: track.inMaster,
-      offsetSecs: track.offset,
-      patternId: track.patternId,
-      fx: track.fx ?? null,
-      stemId: track.stemId ?? null,
-    }));
   return invoke<string>("save_project", {
     name,
-    tracks: staged(tracks),
+    tracks: stagedTracks(tracks),
     patterns,
-    stems: stems.map((stem) => ({ id: stem.id, name: stem.name, tracks: staged(stem.tracks) })),
+    stems: stagedStems(stems),
+    job: job ?? null,
   });
+}
+
+/**
+ * Autosaves the session to the workspace's recovery folder. Audio that hasn't
+ * changed since the last autosave isn't written again.
+ */
+export function autosaveSession(
+  projectName: string | null,
+  tracks: Track[],
+  patterns: SavedPattern[],
+  stems: Stem[] = [],
+): Promise<void> {
+  return invoke("autosave_session", {
+    projectName,
+    tracks: stagedTracks(tracks),
+    patterns,
+    stems: stagedStems(stems),
+  });
+}
+
+export function recoveryInfo(): Promise<RecoveryInfo | null> {
+  return invoke<RecoveryInfo | null>("recovery_info");
+}
+
+/** Opens the autosave like `openProject`. It stays on disk until replaced or cleared. */
+export function openRecovery(): Promise<OpenedProject> {
+  return invoke<OpenedProject>("open_recovery");
+}
+
+/** Throws the autosave away, once its work is saved or discarded. */
+export function clearRecovery(): Promise<void> {
+  return invoke("clear_recovery");
 }
 
 export function listProjects(): Promise<ProjectSummary[]> {
@@ -447,8 +517,8 @@ export function listProjects(): Promise<ProjectSummary[]> {
 }
 
 /** Loads a project's tracks as new clips, and its patterns, ready to replace the session. */
-export function openProject(name: string): Promise<OpenedProject> {
-  return invoke<OpenedProject>("open_project", { name });
+export function openProject(name: string, job?: number): Promise<OpenedProject> {
+  return invoke<OpenedProject>("open_project", { name, job: job ?? null });
 }
 
 /** Lists a project's tracks and patterns, without loading any audio. */
@@ -514,6 +584,8 @@ export function importBeats(path: string): Promise<ImportedBeats> {
  * it open. Returns a function that stops listening.
  */
 export function onWindowClose(mayClose: () => boolean): () => void {
+  // Outside Tauri there is no window to ask, and getCurrentWindow() throws.
+  if (!isRunningInTauri()) return () => {};
   let stopped = false;
   let unlisten: (() => void) | undefined;
   getCurrentWindow()
@@ -544,8 +616,8 @@ export function setMaster(master: MasterBus): Promise<void> {
 }
 
 /** Renders a step pattern into a new clip on the Rust side. */
-export function renderPattern(pattern: Pattern, name: string): Promise<ClipInfo> {
-  return invoke<ClipInfo>("render_pattern", { pattern, name });
+export function renderPattern(pattern: Pattern, name: string, job?: number): Promise<ClipInfo> {
+  return invoke<ClipInfo>("render_pattern", { pattern, name, job: job ?? null });
 }
 
 /** Loops a pattern on its own, outside the timeline. Call again to update it in place. */
@@ -569,4 +641,56 @@ export function analyzeVocal(clipId: number): Promise<VocalAnalysis> {
  */
 export function previewBeatWithVocal(pattern: Pattern, vocal: VocalPreview | null): Promise<void> {
   return invoke("preview_beat_with_vocal", { pattern, vocal });
+}
+
+export function updateMenu(items: MenuItemState[]): Promise<void> {
+  return invoke("update_menu", { items });
+}
+
+/**
+ * Calls `onChoose` with the id of each native menu item chosen. Returns a
+ * function that stops listening. Outside Tauri there is no menu.
+ */
+export function onMenuCommand(onChoose: (id: string) => void): () => void {
+  if (!isRunningInTauri()) return () => {};
+  let stopped = false;
+  let unlisten: (() => void) | undefined;
+  listen<string>("menu", (event) => onChoose(event.payload))
+    .then((fn) => {
+      if (stopped) fn();
+      else unlisten = fn;
+    })
+    .catch(() => {
+      /* No event bridge. */
+    });
+  return () => {
+    stopped = true;
+    unlisten?.();
+  };
+}
+
+/** Stops a long command started under `job`. It fails with "cancelled", having changed nothing. */
+export function cancelJob(job: number): Promise<void> {
+  return invoke("cancel_job", { job });
+}
+
+/** Calls `onProgress` as long commands report how far they have got. Returns a function that stops listening. */
+export function onJobProgress(onProgress: (job: number, fraction: number) => void): () => void {
+  if (!isRunningInTauri()) return () => {};
+  let stopped = false;
+  let unlisten: (() => void) | undefined;
+  listen<{ job: number; fraction: number }>("job-progress", (event) =>
+    onProgress(event.payload.job, event.payload.fraction),
+  )
+    .then((fn) => {
+      if (stopped) fn();
+      else unlisten = fn;
+    })
+    .catch(() => {
+      /* No event bridge. */
+    });
+  return () => {
+    stopped = true;
+    unlisten?.();
+  };
 }

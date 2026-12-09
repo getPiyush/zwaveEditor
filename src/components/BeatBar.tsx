@@ -1,11 +1,13 @@
 import { useState } from "react";
 
 import { clampBpm, formatBarBeat, MAX_BPM, MIN_BPM, SNAP_OPTIONS } from "../lib/beat";
+import type { Playhead } from "../lib/playhead";
 import type { BeatSettings, SavedPattern, SnapDivision } from "../types";
+import { PlayheadText } from "./PlayheadText";
 
 interface Props {
   settings: BeatSettings;
-  position: number;
+  playhead: Playhead;
   patterns: SavedPattern[];
   onChange: (changes: Partial<BeatSettings>) => void;
   onNewPattern: () => void;
@@ -17,7 +19,7 @@ interface Props {
 /** Beat mode's toolbar: tempo, snap, the pattern maker, and the master bus. */
 export function BeatBar({
   settings,
-  position,
+  playhead,
   patterns,
   onChange,
   onNewPattern,
@@ -81,7 +83,7 @@ export function BeatBar({
       <span className="beatbar__divider" aria-hidden="true" />
 
       <span className="beatbar__position" title="Playhead in bar.beat.sixteenth">
-        {formatBarBeat(position, settings.bpm)}
+        <PlayheadText playhead={playhead} format={(seconds) => formatBarBeat(seconds, settings.bpm)} />
       </span>
 
       <span className="beatbar__divider" aria-hidden="true" />

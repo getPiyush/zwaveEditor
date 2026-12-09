@@ -4,6 +4,7 @@
 //! Rendering is a plain function from a `Pattern` to a `DecodedAudio`, in the
 //! same shape as the edits in `edit.rs`, so it is testable without a device.
 
+use super::progress::Progress;
 use std::collections::HashMap;
 use std::path::Path;
 
@@ -40,17 +41,27 @@ const PATTERN_CEILING: f32 = 0.98;
 const CHOKE_FADE_SECONDS: f64 = 0.006;
 
 #[derive(Debug, Clone, Deserialize)]
+#[cfg_attr(test, derive(ts_rs::TS), ts(export))]
 #[serde(tag = "kind", rename_all = "camelCase")]
 pub enum RowSound {
     /// One of the built-in voices.
     Synth { voice: Voice },
-    /// A one-shot loaded from a file.
-    Sample { path: String },
+    /// A one-shot loaded from a file. `name` is what the UI shows for it;
+    /// rendering only needs the path.
+    Sample {
+        path: String,
+        #[serde(default)]
+        name: String,
+    },
 }
 
 #[derive(Debug, Clone, Deserialize)]
+#[cfg_attr(test, derive(ts_rs::TS), ts(export))]
 #[serde(rename_all = "camelCase")]
 pub struct PatternRow {
+    /// The UI's handle on the row. Rendering doesn't use it.
+    #[serde(default)]
+    pub id: String,
     pub sound: RowSound,
     /// One entry per sixteenth note; the row repeats every `steps.len()` steps.
     /// Drum rows are usually one bar, while a melody can run several bars
@@ -60,12 +71,14 @@ pub struct PatternRow {
     pub gain: f32,
     /// Left/right balance: -1 is left only, 0 both as they are, 1 right only.
     #[serde(default)]
+    #[cfg_attr(test, ts(as = "Option<f32>", optional))]
     pub pan: f32,
     /// MIDI note number, for tuned voices and for repitching samples (60 = as recorded).
     #[serde(default = "middle_c")]
     pub note: f32,
     /// A note per step, for melodies. A missing or null entry plays `note`.
     #[serde(default)]
+    #[cfg_attr(test, ts(as = "Option<Vec<Option<f32>>>", optional))]
     pub step_notes: Vec<Option<f32>>,
     /// Each hit cuts the previous one off, like a single 808 or an open hat.
     #[serde(default)]
@@ -83,6 +96,7 @@ fn middle_c() -> f32 {
 }
 
 #[derive(Debug, Clone, Deserialize)]
+#[cfg_attr(test, derive(ts_rs::TS), ts(export))]
 #[serde(rename_all = "camelCase")]
 pub struct Pattern {
     pub bpm: f64,
@@ -98,15 +112,18 @@ pub struct Pattern {
     /// row from its beginning. Empty means the whole clip plays; otherwise the
     /// sections add up to `bars`.
     #[serde(default)]
+    #[cfg_attr(test, ts(as = "Option<Vec<Section>>", optional))]
     pub sections: Vec<Section>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Deserialize)]
+#[cfg_attr(test, derive(ts_rs::TS), ts(export, rename = "PatternSection"))]
 #[serde(rename_all = "camelCase")]
 pub struct Section {
     pub bars: u32,
     /// A gap: nothing starts in it, though sounds already ringing carry on.
     #[serde(default)]
+    #[cfg_attr(test, ts(as = "Option<bool>", optional))]
     pub rest: bool,
 }
 
@@ -194,6 +211,11 @@ impl Pattern {
 /// Sounds that ring past the end wrap round to the start, so the clip loops
 /// seamlessly — repeat it or paste it end to end and every tail carries over.
 pub fn render(pattern: &Pattern) -> Result<DecodedAudio, String> {
+    render_with(pattern, &Progress::none())
+}
+
+/// `render`, reporting progress row by row and stopping if cancelled.
+pub fn render_with(pattern: &Pattern, progress: &Progress) -> Result<DecodedAudio, String> {
     pattern.validate()?;
 
     let rate = PATTERN_RATE as f64;
@@ -208,7 +230,9 @@ pub fn render(pattern: &Pattern) -> Result<DecodedAudio, String> {
     let mut left = vec![0.0f32; total];
     let mut right = vec![0.0f32; total];
 
-    for row in &pattern.rows {
+    let rows = pattern.rows.len();
+    for (row_index, row) in pattern.rows.iter().enumerate() {
+        progress.set(row_index as f32 / rows as f32)?;
         if row.muted || row.gain <= 0.0 || !row.steps.iter().any(|on| *on) {
             continue;
         }
@@ -307,7 +331,7 @@ fn row_hit(row: &PatternRow, note: f32) -> Result<Hit, String> {
                 right: mono,
             })
         }
-        RowSound::Sample { path } => {
+        RowSound::Sample { path, .. } => {
             let audio = decode::decode_file(Path::new(path)).map_err(|e| {
                 let name = Path::new(path)
                     .file_name()
@@ -348,6 +372,7 @@ mod tests {
             steps[*i] = true;
         }
         PatternRow {
+            id: String::new(),
             sound: RowSound::Synth { voice },
             steps,
             gain: 1.0,

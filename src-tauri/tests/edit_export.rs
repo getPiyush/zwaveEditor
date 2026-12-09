@@ -178,3 +178,50 @@ fn a_stem_mixdown_sums_tracks_at_their_offsets_without_clipping() {
     assert!((left[140] - 0.8).abs() < 1e-6);
     assert_eq!(left, right, "mono tracks play in both channels");
 }
+
+mod progress_and_cancel {
+    use super::*;
+    use std::sync::atomic::AtomicBool;
+    use std::sync::{Arc, Mutex};
+    use zwave_editor_lib::audio::encode::{self, ExportFormat};
+    use zwave_editor_lib::audio::progress::{Progress, CANCELLED};
+
+    fn watched(cancel: bool) -> (Progress, Arc<Mutex<Vec<f32>>>) {
+        let seen = Arc::new(Mutex::new(Vec::new()));
+        let sink = Arc::clone(&seen);
+        let progress = Progress::new(Arc::new(AtomicBool::new(cancel)), move |f| sink.lock().unwrap().push(f));
+        (progress, seen)
+    }
+
+    #[test]
+    fn decoding_reports_progress_and_can_be_cancelled() {
+        let path = test_dir().join("progress-tone.wav");
+        write_tone(&path);
+
+        let (progress, seen) = watched(false);
+        decode::decode_file_with(&path, &progress).unwrap();
+        let seen = seen.lock().unwrap();
+        assert!(!seen.is_empty(), "a one-second file reports along the way");
+        assert!(seen.windows(2).all(|w| w[0] <= w[1]), "progress only goes forward");
+
+        let (cancelled, _) = watched(true);
+        assert_eq!(decode::decode_file_with(&path, &cancelled).err().as_deref(), Some(CANCELLED));
+    }
+
+    #[test]
+    fn a_cancelled_export_leaves_no_file_behind() {
+        let path = test_dir().join("cancelled-export.wav");
+        let _ = std::fs::remove_file(&path);
+        let audio = vec![vec![0.25f32; 100_000], vec![0.25f32; 100_000]];
+        let (cancelled, _) = watched(true);
+        let result = encode::write_audio_with(
+            &path,
+            &audio,
+            48_000,
+            ExportFormat::Wav { bit_depth: BitDepth::Int16 },
+            &cancelled,
+        );
+        assert_eq!(result.err().as_deref(), Some(CANCELLED));
+        assert!(!path.exists());
+    }
+}

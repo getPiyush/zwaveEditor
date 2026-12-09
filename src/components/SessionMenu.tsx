@@ -9,6 +9,8 @@ export interface MenuItem {
   /** Marks a toggle that is currently on (a panel that is open). */
   checked?: boolean;
   isDangerous?: boolean;
+  /** The keyboard shortcut, shown at the right of the item. */
+  shortcut?: string;
 }
 
 interface Props {
@@ -78,6 +80,11 @@ export function SessionMenu({ groups, info }: Props) {
                     {item.checked ? "✓" : ""}
                   </span>
                   {item.label}
+                  {item.shortcut && (
+                    <kbd className="menu__shortcut" aria-hidden="true">
+                      {item.shortcut}
+                    </kbd>
+                  )}
                 </button>
               ))}
             </div>

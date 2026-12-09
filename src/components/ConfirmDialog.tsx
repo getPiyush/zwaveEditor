@@ -11,6 +11,11 @@ interface Props {
   /** A third choice between cancelling and confirming. */
   secondaryText?: string;
   onSecondary?: () => void;
+  /**
+   * False for a question that must be answered with a button: clicking the
+   * backdrop does nothing, and there is no close button.
+   */
+  dismissable?: boolean;
   onConfirm: () => void;
   onCancel: () => void;
 }
@@ -25,6 +30,7 @@ export function ConfirmDialog({
   onTop = false,
   secondaryText,
   onSecondary,
+  dismissable = true,
   onConfirm,
   onCancel,
 }: Props) {
@@ -33,14 +39,16 @@ export function ConfirmDialog({
       className={`modal__backdrop${clearBackdrop ? " modal__backdrop--clear" : ""}${
         onTop ? " modal__backdrop--top" : ""
       }`}
-      onClick={onCancel}
+      onClick={dismissable ? onCancel : undefined}
     >
       <div className="modal__content" onClick={(e) => e.stopPropagation()}>
         <div className="modal__header">
           <h2>{title}</h2>
-          <button className="modal__close" onClick={onCancel} aria-label="Close">
-            ×
-          </button>
+          {dismissable && (
+            <button className="modal__close" onClick={onCancel} aria-label="Close">
+              ×
+            </button>
+          )}
         </div>
 
         <div className="modal__body">

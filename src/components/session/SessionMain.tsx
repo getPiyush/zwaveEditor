@@ -1,0 +1,88 @@
+import { openBeatGenerator, openNewPattern, openPatternFor, useBeatSettings } from "../../state/beat";
+import { show } from "../../state/dialogs";
+import { deleteTrack, resetArrowSelect, setActiveClipId, setSelection, useEditing } from "../../state/editing";
+import {
+  browseForFiles,
+  changeTrack,
+  openStem,
+  renameTrack,
+  reorderTracks,
+  useDuration,
+  useSession,
+} from "../../state/session";
+import { playhead, seek, useTransport } from "../../state/transport";
+import { changeView, setFollowPlayhead, setHoverTime, useView } from "../../state/view";
+import { EmptySession } from "../EmptySession";
+import { SessionMinimap } from "../SessionMinimap";
+import { Timeline } from "../Timeline";
+
+// Stable handlers, so the timeline's props only change when its data does.
+const openStemTrack = (clipId: number) => void openStem(clipId);
+const browse = () => void browseForFiles();
+const record = () => show("recording");
+
+/** Clicking the timeline stops following the playhead and starts arrow selection afresh. */
+function onTimelinePointerDown() {
+  setFollowPlayhead(false);
+  resetArrowSelect();
+}
+
+/** The timeline and minimap, or the empty screen when there are no tracks. */
+export function SessionMain() {
+  const tracks = useSession((s) => s.tracks);
+  const mixingStem = useSession((s) => s.mixingStem);
+  const isDragging = useSession((s) => s.isDragging);
+  const importing = useSession((s) => s.importing);
+  const duration = useDuration();
+  const beat = useBeatSettings();
+  const view = useView((s) => s.view);
+  const tuneDrop = useView((s) => s.tuneDrop);
+  const selection = useEditing((s) => s.selection);
+  const activeClipId = useEditing((s) => s.activeClipId);
+  const transport = useTransport((s) => s.state);
+
+  if (tracks.length === 0) {
+    return (
+      <EmptySession
+        onRecord={record}
+        onAddFiles={browse}
+        canRecord={transport.ready && !transport.playing}
+        isDragging={isDragging}
+        isImporting={importing !== null}
+        importingName={importing}
+        onNewPattern={beat ? openNewPattern : undefined}
+      />
+    );
+  }
+
+  return (
+    <>
+      <div className="session__timeline" onPointerDownCapture={onTimelinePointerDown}>
+        <Timeline
+          tracks={tracks}
+          view={view}
+          duration={duration}
+          playhead={playhead}
+          onViewChange={changeView}
+          onSeek={seek}
+          onTrackChange={changeTrack}
+          onTrackRemove={deleteTrack}
+          onTrackRename={renameTrack}
+          onHoverTimeChange={setHoverTime}
+          selection={selection}
+          onSelectionChange={setSelection}
+          activeClipId={activeClipId}
+          onActiveTrackChange={setActiveClipId}
+          tuneDrop={tuneDrop}
+          beat={beat}
+          onTrackEditPattern={beat ? openPatternFor : undefined}
+          onTrackGenerateBeat={beat ? openBeatGenerator : undefined}
+          onTrackOpenStem={mixingStem ? undefined : openStemTrack}
+          onTrackReorder={reorderTracks}
+        />
+      </div>
+
+      <SessionMinimap tracks={tracks} view={view} duration={duration} onViewChange={changeView} />
+    </>
+  );
+}

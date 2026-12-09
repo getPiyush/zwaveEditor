@@ -8,6 +8,7 @@
 //!     project.json            the track list and mixer settings
 //!     audio/track-01.wav      each track's audio, edits included
 //!     audio/stem-01-track-01.wav  the tracks inside each stem
+//!   .recovery/session/        the last autosave of unsaved work (see `write_recovery`)
 //! ```
 //!
 //! A stem is a track made by mixing other tracks together. The stem's own
@@ -20,6 +21,7 @@
 //! Folders are created the first time something is written to them, so merely
 //! pointing at a workspace leaves the disk alone.
 
+use std::collections::HashSet;
 use std::path::{Component, Path, PathBuf};
 use std::sync::{Arc, Mutex};
 use std::time::{SystemTime, UNIX_EPOCH};
@@ -29,6 +31,7 @@ use serde::{Deserialize, Serialize};
 use crate::audio::decode::DecodedAudio;
 use crate::audio::export::{self, BitDepth};
 use crate::audio::fx::TrackFx;
+use crate::audio::progress::Progress;
 use crate::audio::pattern::Pattern;
 
 const TUNES_DIR: &str = "tunes";
@@ -36,6 +39,9 @@ const PROJECTS_DIR: &str = "projects";
 const SAMPLES_DIR: &str = "samples";
 const PROJECT_FILE: &str = "project.json";
 const PROJECT_VERSION: u32 = 1;
+const RECOVERY_DIR: &str = ".recovery";
+const RECOVERY_SESSION: &str = "session";
+const RECOVERY_META: &str = "recovery.json";
 
 #[derive(Default, Serialize, Deserialize)]
 struct Settings {
@@ -117,6 +123,12 @@ impl Workspace {
     pub fn samples_dir(&self) -> PathBuf {
         self.root().join(SAMPLES_DIR)
     }
+
+    /// Where unsaved work is autosaved. Hidden, and outside `projects/`, so it
+    /// never shows up as a project.
+    pub fn recovery_dir(&self) -> PathBuf {
+        self.root().join(RECOVERY_DIR)
+    }
 }
 
 /// Writes a recorded sound under the next free "Recording N.wav" name.
@@ -134,6 +146,7 @@ pub fn save_sample(samples_dir: &Path, audio: &DecodedAudio) -> Result<PathBuf, 
 
 /// One file in the quick-tunes library.
 #[derive(Debug, Serialize)]
+#[cfg_attr(test, derive(ts_rs::TS), ts(export))]
 #[serde(rename_all = "camelCase")]
 pub struct TuneInfo {
     pub name: String,
@@ -216,6 +229,7 @@ pub fn remove_tune(tunes_dir: &Path, name: &str) -> Result<(), String> {
 
 /// One track as a project file records it.
 #[derive(Debug, Clone, Serialize, Deserialize)]
+#[cfg_attr(test, derive(ts_rs::TS), ts(export))]
 #[serde(rename_all = "camelCase")]
 pub struct ProjectTrack {
     pub name: String,
@@ -240,6 +254,7 @@ pub struct ProjectTrack {
 /// A stem kept in a project: the tracks its track was mixed from. Offsets are
 /// from the start of the stem. A track inside may be a stem itself.
 #[derive(Debug, Clone, Serialize, Deserialize)]
+#[cfg_attr(test, derive(ts_rs::TS), ts(export))]
 #[serde(rename_all = "camelCase")]
 pub struct ProjectStem {
     pub id: String,
@@ -257,13 +272,18 @@ pub struct StemToSave {
 /// A pattern kept in a project. The grid belongs to the UI, so it is stored as
 /// it came, row ids and all.
 #[derive(Debug, Clone, Serialize, Deserialize)]
+#[cfg_attr(test, derive(ts_rs::TS), ts(export))]
 pub struct SavedPattern {
     pub id: String,
     pub name: String,
+    /// Kept as raw JSON so a field this version doesn't know survives a save;
+    /// to the UI it is a `Pattern`.
+    #[cfg_attr(test, ts(as = "crate::audio::pattern::Pattern"))]
     pub pattern: serde_json::Value,
 }
 
 #[derive(Debug, Serialize, Deserialize)]
+#[cfg_attr(test, derive(ts_rs::TS), ts(export))]
 #[serde(rename_all = "camelCase")]
 pub struct ProjectFile {
     pub version: u32,
@@ -281,6 +301,7 @@ pub struct ProjectFile {
 
 /// A saved project, as the open dialog lists it.
 #[derive(Debug, Serialize)]
+#[cfg_attr(test, derive(ts_rs::TS), ts(export))]
 #[serde(rename_all = "camelCase")]
 pub struct ProjectSummary {
     pub name: String,
@@ -316,7 +337,7 @@ pub fn save_project(
     tracks: Vec<(ProjectTrack, Arc<DecodedAudio>)>,
     patterns: Vec<SavedPattern>,
 ) -> Result<PathBuf, String> {
-    save_project_with_stems(projects_dir, name, tracks, patterns, Vec::new())
+    save_project_with_stems(projects_dir, name, tracks, patterns, Vec::new(), &Progress::none())
 }
 
 /// `save_project`, also writing the tracks inside each stem.
@@ -326,6 +347,7 @@ pub fn save_project_with_stems(
     tracks: Vec<(ProjectTrack, Arc<DecodedAudio>)>,
     patterns: Vec<SavedPattern>,
     stems: Vec<StemToSave>,
+    progress: &Progress,
 ) -> Result<PathBuf, String> {
     if tracks.is_empty() && patterns.is_empty() {
         return Err("there are no tracks to save".to_string());
@@ -340,7 +362,7 @@ pub fn save_project_with_stems(
     std::fs::create_dir_all(staging.join("audio"))
         .map_err(|e| format!("could not create the project folder: {e}"))?;
 
-    let written = write_project(&staging, tracks, patterns, stems).and_then(|()| {
+    let written = write_project(&staging, tracks, patterns, stems, progress).and_then(|()| {
         if target.exists() {
             std::fs::remove_dir_all(&target)
                 .map_err(|e| format!("could not replace the old project: {e}"))?;
@@ -359,8 +381,21 @@ fn write_project(
     tracks: Vec<(ProjectTrack, Arc<DecodedAudio>)>,
     patterns: Vec<SavedPattern>,
     stems: Vec<StemToSave>,
+    progress: &Progress,
 ) -> Result<(), String> {
-    let saved = write_tracks(dir, "audio/track", tracks)?;
+    // Each track's share of the bar is its share of all the audio written.
+    let frames = |list: &[(ProjectTrack, Arc<DecodedAudio>)]| -> usize {
+        list.iter().map(|(_, audio)| audio.frame_count().max(1)).sum()
+    };
+    let total = (frames(&tracks) + stems.iter().map(|s| frames(&s.tracks)).sum::<usize>()).max(1);
+    let mut written = 0usize;
+    let mut write = |prefix: &str, list: Vec<(ProjectTrack, Arc<DecodedAudio>)>| {
+        let size = frames(&list);
+        let part = progress.part(written as f32 / total as f32, (written + size) as f32 / total as f32);
+        written += size;
+        write_tracks(dir, prefix, list, &part)
+    };
+    let saved = write("audio/track", tracks)?;
     let stems = stems
         .into_iter()
         .enumerate()
@@ -369,7 +404,7 @@ fn write_project(
             Ok(ProjectStem {
                 id: stem.id,
                 name: stem.name,
-                tracks: write_tracks(dir, &prefix, stem.tracks)?,
+                tracks: write(&prefix, stem.tracks)?,
             })
         })
         .collect::<Result<Vec<_>, String>>()?;
@@ -394,18 +429,21 @@ fn write_tracks(
     dir: &Path,
     prefix: &str,
     tracks: Vec<(ProjectTrack, Arc<DecodedAudio>)>,
+    progress: &Progress,
 ) -> Result<Vec<ProjectTrack>, String> {
-    let mut saved = Vec::with_capacity(tracks.len());
+    let count = tracks.len();
+    let mut saved = Vec::with_capacity(count);
     for (index, (mut track, audio)) in tracks.into_iter().enumerate() {
         track.file = format!("{prefix}-{:02}.wav", index + 1);
         // Float keeps the samples exactly as they are in memory.
-        export::write_wav(
+        export::write_wav_with(
             &dir.join(&track.file),
             &audio.channels,
             audio.sample_rate,
             BitDepth::Float32,
+            &progress.share(index, count),
         )
-        .map_err(|e| format!("{}: {e}", track.name))?;
+        .map_err(|e| if crate::audio::progress::is_cancelled(&e) { e } else { format!("{}: {e}", track.name) })?;
         saved.push(track);
     }
     Ok(saved)
@@ -420,6 +458,7 @@ const MAX_BEATS_FILE_BYTES: u64 = 20 * 1024 * 1024;
 /// One pattern track in a beats file: where it sits and how it is mixed. Its
 /// audio is not stored; it is rendered again from its pattern.
 #[derive(Debug, Clone, Serialize, Deserialize)]
+#[cfg_attr(test, derive(ts_rs::TS), ts(export))]
 #[serde(rename_all = "camelCase")]
 pub struct BeatTrack {
     pub name: String,
@@ -437,6 +476,7 @@ pub struct BeatTrack {
 /// them. Tracks of plain audio are left out, so the file stays small and can
 /// be shared or kept in version control.
 #[derive(Debug, Serialize, Deserialize)]
+#[cfg_attr(test, derive(ts_rs::TS), ts(export))]
 #[serde(rename_all = "camelCase")]
 pub struct BeatsFile {
     pub format: String,
@@ -599,4 +639,145 @@ fn unique_path(candidate: PathBuf) -> PathBuf {
         }
     }
     candidate
+}
+
+/// What the recovery copy says about itself, beside its project file.
+#[derive(Default, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct RecoveryMeta {
+    /// The project the session was opened from or saved as, if any.
+    project_name: Option<String>,
+}
+
+/// An autosave waiting to be restored, as the launch prompt describes it.
+#[derive(Debug, Serialize)]
+#[cfg_attr(test, derive(ts_rs::TS), ts(export))]
+#[serde(rename_all = "camelCase")]
+pub struct RecoveryInfo {
+    pub project_name: Option<String>,
+    /// Seconds since the Unix epoch.
+    pub saved_at: u64,
+    pub track_count: usize,
+}
+
+/// A track for the recovery copy. `key` names its audio file, so it must
+/// change whenever the audio does (clip id and version, say).
+pub struct RecoveryTrack {
+    pub track: ProjectTrack,
+    pub audio: Arc<DecodedAudio>,
+    pub key: String,
+}
+
+pub struct RecoveryStem {
+    pub id: String,
+    pub name: String,
+    pub tracks: Vec<RecoveryTrack>,
+}
+
+/// Autosaves the session into `recovery_dir`, in the same layout as a project
+/// so it opens the same way.
+///
+/// Unlike `save_project`, audio files are named by `RecoveryTrack::key` and
+/// kept between autosaves: a file already on disk is not written again, so an
+/// autosave after a gain change rewrites only the project file. The project
+/// file is replaced last, by rename, so a crash mid-way leaves the previous
+/// autosave whole. Audio nothing points at any more is removed afterwards.
+pub fn write_recovery(
+    recovery_dir: &Path,
+    project_name: Option<String>,
+    tracks: Vec<RecoveryTrack>,
+    patterns: Vec<SavedPattern>,
+    stems: Vec<RecoveryStem>,
+) -> Result<(), String> {
+    let dir = recovery_dir.join(RECOVERY_SESSION);
+    let audio_dir = dir.join("audio");
+    std::fs::create_dir_all(&audio_dir)
+        .map_err(|e| format!("could not create the recovery folder: {e}"))?;
+
+    let mut referenced = HashSet::new();
+    let mut place = |list: Vec<RecoveryTrack>| -> Result<Vec<ProjectTrack>, String> {
+        list.into_iter()
+            .map(|RecoveryTrack { mut track, audio, key }| {
+                let file_name = format!("{key}.wav");
+                let path = audio_dir.join(&file_name);
+                if !path.exists() {
+                    let partial = audio_dir.join(format!(".{file_name}.partial"));
+                    export::write_wav(&partial, &audio.channels, audio.sample_rate, BitDepth::Float32)
+                        .map_err(|e| format!("{}: {e}", track.name))?;
+                    std::fs::rename(&partial, &path).map_err(|e| format!("could not autosave: {e}"))?;
+                }
+                track.file = format!("audio/{file_name}");
+                referenced.insert(file_name);
+                Ok(track)
+            })
+            .collect()
+    };
+    let tracks = place(tracks)?;
+    let stems = stems
+        .into_iter()
+        .map(|stem| Ok(ProjectStem { id: stem.id, name: stem.name, tracks: place(stem.tracks)? }))
+        .collect::<Result<Vec<_>, String>>()?;
+
+    let project = ProjectFile {
+        version: PROJECT_VERSION,
+        saved_at: SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .unwrap_or_default()
+            .as_secs(),
+        tracks,
+        patterns,
+        stems,
+    };
+    let meta = RecoveryMeta { project_name };
+    write_replacing(&dir.join(RECOVERY_META), &serde_json::to_string_pretty(&meta).map_err(|e| e.to_string())?)?;
+    write_replacing(&dir.join(PROJECT_FILE), &serde_json::to_string_pretty(&project).map_err(|e| e.to_string())?)?;
+
+    if let Ok(entries) = std::fs::read_dir(&audio_dir) {
+        for entry in entries.flatten() {
+            let name = entry.file_name().to_string_lossy().into_owned();
+            if !referenced.contains(&name) {
+                let _ = std::fs::remove_file(entry.path());
+            }
+        }
+    }
+    Ok(())
+}
+
+/// Writes `text` to `path` through a temporary file and a rename, so a reader
+/// sees either the old file or the new one, never half of one.
+fn write_replacing(path: &Path, text: &str) -> Result<(), String> {
+    let mut partial = path.as_os_str().to_owned();
+    partial.push(".partial");
+    let partial = PathBuf::from(partial);
+    std::fs::write(&partial, text).map_err(|e| format!("could not autosave: {e}"))?;
+    std::fs::rename(&partial, path).map_err(|e| format!("could not autosave: {e}"))
+}
+
+/// The autosave in `recovery_dir`, if there is one that can be read.
+pub fn recovery_info(recovery_dir: &Path) -> Option<RecoveryInfo> {
+    let dir = recovery_dir.join(RECOVERY_SESSION);
+    let project = read_project_file(&dir).ok()?;
+    let meta: RecoveryMeta = std::fs::read_to_string(dir.join(RECOVERY_META))
+        .ok()
+        .and_then(|text| serde_json::from_str(&text).ok())
+        .unwrap_or_default();
+    Some(RecoveryInfo {
+        project_name: meta.project_name,
+        saved_at: project.saved_at,
+        track_count: project.tracks.len(),
+    })
+}
+
+/// Reads the autosave like `read_project` reads a project.
+pub fn read_recovery(recovery_dir: &Path) -> Result<(ProjectFile, PathBuf), String> {
+    read_project(recovery_dir, RECOVERY_SESSION)
+}
+
+/// Throws the autosave away, once the work it holds was saved or discarded.
+pub fn clear_recovery(recovery_dir: &Path) -> Result<(), String> {
+    match std::fs::remove_dir_all(recovery_dir.join(RECOVERY_SESSION)) {
+        Ok(()) => Ok(()),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(()),
+        Err(e) => Err(format!("could not clear the autosave: {e}")),
+    }
 }

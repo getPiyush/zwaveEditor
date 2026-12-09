@@ -9,6 +9,7 @@ import {
   pickSavePath,
   saveProject,
 } from "../lib/api";
+import { isCancelled, runJob } from "../state/jobs";
 import type {
   ImportedBeats,
   OpenedProject,
@@ -64,7 +65,9 @@ export function ProjectDialog({
   const [result, setResult] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
 
-  const fail = (err: unknown) => setError(err instanceof Error ? err.message : String(err));
+  const fail = (err: unknown) => {
+    if (!isCancelled(err)) setError(err instanceof Error ? err.message : String(err));
+  };
 
   // Each workspace has projects of its own.
   const workspacePath = workspace?.path;
@@ -90,7 +93,7 @@ export function ProjectDialog({
     setError(null);
     setResult(null);
     try {
-      const folder = await saveProject(trimmed, tracks, patterns, stems);
+      const folder = await runJob(`Saving ${trimmed}`, (job) => saveProject(trimmed, tracks, patterns, stems, job));
       // The folder is named after the project, minus anything a path cannot hold.
       onSaved(folder.split(/[\\/]/).pop() ?? trimmed);
       setResult(`Saved to ${folder}`);
@@ -106,7 +109,7 @@ export function ProjectDialog({
     setBusy(true);
     setError(null);
     try {
-      onOpened(project.name, await openProject(project.name));
+      onOpened(project.name, await runJob(`Opening ${project.name}`, (job) => openProject(project.name, job)));
       onClose();
     } catch (err) {
       fail(err);

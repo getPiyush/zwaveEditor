@@ -4,6 +4,7 @@ use std::path::PathBuf;
 use std::sync::Arc;
 
 use zwave_editor_lib::audio::decode::{self, DecodedAudio};
+use zwave_editor_lib::audio::progress::Progress;
 use zwave_editor_lib::workspace::{self, ProjectTrack, SavedPattern, Workspace};
 
 /// A fresh, empty directory for one test.
@@ -321,6 +322,7 @@ fn stems_are_saved_with_their_tracks_and_open_again() {
             name: "Drums".to_string(),
             tracks: vec![(inner, ramp(480, 44_100)), (track("Snare", 0.5), ramp(240, 44_100))],
         }],
+        &Progress::none(),
     )
     .unwrap();
 
@@ -357,4 +359,70 @@ fn a_stem_track_pointing_outside_the_project_is_refused() {
     });
     std::fs::write(folder.join("project.json"), doc.to_string()).unwrap();
     assert!(workspace::read_project(&projects, "bad").is_err());
+}
+
+fn recovery_track(name: &str, key: &str, audio: &Arc<DecodedAudio>) -> workspace::RecoveryTrack {
+    workspace::RecoveryTrack { track: track(name, 0.0), audio: Arc::clone(audio), key: key.to_string() }
+}
+
+fn recovery_audio_files(dir: &std::path::Path) -> Vec<String> {
+    let mut names: Vec<String> = std::fs::read_dir(dir.join("session").join("audio"))
+        .unwrap()
+        .flatten()
+        .map(|e| e.file_name().to_string_lossy().into_owned())
+        .collect();
+    names.sort();
+    names
+}
+
+#[test]
+fn autosave_reuses_unchanged_audio_drops_stale_audio_and_reopens() {
+    let dir = test_dir("recovery").join(".recovery");
+    assert!(workspace::recovery_info(&dir).is_none(), "nothing to restore at first");
+
+    let a = ramp(480, 48_000);
+    let b = ramp(960, 48_000);
+    workspace::write_recovery(
+        &dir,
+        Some("Song".into()),
+        vec![recovery_track("A", "run-1-0", &a), recovery_track("B", "run-2-0", &b)],
+        vec![saved_pattern("p1")],
+        Vec::new(),
+    )
+    .unwrap();
+    assert_eq!(recovery_audio_files(&dir), ["run-1-0.wav", "run-2-0.wav"]);
+
+    // Track A is unchanged, so its file must not be written again.
+    let a_file = dir.join("session/audio/run-1-0.wav");
+    let written_at = std::fs::metadata(&a_file).unwrap().modified().unwrap();
+    std::thread::sleep(std::time::Duration::from_millis(20));
+
+    // B was edited (new key); the old file goes.
+    workspace::write_recovery(
+        &dir,
+        Some("Song".into()),
+        vec![recovery_track("A", "run-1-0", &a), recovery_track("B", "run-2-1", &a)],
+        Vec::new(),
+        vec![workspace::RecoveryStem {
+            id: "s1".into(),
+            name: "Stem".into(),
+            tracks: vec![recovery_track("Inner", "run-3-0", &b)],
+        }],
+    )
+    .unwrap();
+    assert_eq!(recovery_audio_files(&dir), ["run-1-0.wav", "run-2-1.wav", "run-3-0.wav"]);
+    assert_eq!(std::fs::metadata(&a_file).unwrap().modified().unwrap(), written_at);
+
+    let info = workspace::recovery_info(&dir).unwrap();
+    assert_eq!(info.project_name.as_deref(), Some("Song"));
+    assert_eq!(info.track_count, 2);
+
+    let (project, folder) = workspace::read_recovery(&dir).unwrap();
+    assert_eq!(project.stems[0].tracks[0].name, "Inner");
+    let reopened = decode::decode_file(&folder.join(&project.tracks[1].file)).unwrap();
+    assert_eq!(reopened.frame_count(), 480, "B now holds A's audio");
+
+    workspace::clear_recovery(&dir).unwrap();
+    assert!(workspace::recovery_info(&dir).is_none());
+    workspace::clear_recovery(&dir).unwrap();
 }
