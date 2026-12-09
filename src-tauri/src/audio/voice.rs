@@ -19,18 +19,24 @@ use super::progress::Progress;
 /// Which stages to run. A missing (`None`/`false`) stage is skipped, so the UI
 /// can send a single tool or the whole preset through the same command.
 #[derive(Debug, Clone, Default, Deserialize)]
+#[cfg_attr(test, derive(ts_rs::TS), ts(export))]
 #[serde(rename_all = "camelCase")]
 pub struct VoiceChain {
     /// High-pass cutoff in Hz, removing rumble, handling noise and plosive thumps.
+    #[cfg_attr(test, ts(optional))]
     pub high_pass_hz: Option<f32>,
     /// Noise reduction strength, 0..=1.
+    #[cfg_attr(test, ts(optional))]
     pub denoise: Option<f32>,
     /// De-esser amount, 0..=1.
+    #[cfg_attr(test, ts(optional))]
     pub de_ess: Option<f32>,
     /// Presence boost around 3.5 kHz, in dB.
+    #[cfg_attr(test, ts(optional))]
     pub clarity_db: Option<f32>,
     /// Compress and normalise to an even, broadcast-style level.
     #[serde(default)]
+    #[cfg_attr(test, ts(as = "Option<bool>", optional))]
     pub level: bool,
 }
 

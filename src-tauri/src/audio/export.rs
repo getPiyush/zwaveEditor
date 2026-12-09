@@ -12,6 +12,7 @@ use super::fx::{FxState, TrackFx};
 use super::master::{Limiter, MasterBus};
 
 #[derive(Debug, Clone, Copy, Deserialize)]
+#[cfg_attr(test, derive(ts_rs::TS), ts(export))]
 #[serde(rename_all = "camelCase")]
 pub enum BitDepth {
     Int16,

@@ -12,6 +12,7 @@ use serde::Deserialize;
 const HIT_PEAK: f32 = 0.9;
 
 #[derive(Debug, Clone, Copy, Deserialize, PartialEq, Eq)]
+#[cfg_attr(test, derive(ts_rs::TS), ts(export, rename = "SynthVoice"))]
 #[serde(rename_all = "camelCase")]
 pub enum Voice {
     Kick,

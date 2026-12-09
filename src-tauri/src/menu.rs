@@ -166,11 +166,13 @@ pub fn install<R: Runtime>(app: &App<R>) -> tauri::Result<()> {
 
 /// How one menu item should look right now.
 #[derive(Deserialize)]
+#[cfg_attr(test, derive(ts_rs::TS), ts(export))]
 pub struct MenuItemState {
     pub id: String,
     pub enabled: bool,
     /// A new label, as when Undo names what it would undo.
     #[serde(default)]
+    #[cfg_attr(test, ts(optional))]
     pub text: Option<String>,
 }
 

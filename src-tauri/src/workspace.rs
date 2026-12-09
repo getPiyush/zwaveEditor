@@ -146,6 +146,7 @@ pub fn save_sample(samples_dir: &Path, audio: &DecodedAudio) -> Result<PathBuf, 
 
 /// One file in the quick-tunes library.
 #[derive(Debug, Serialize)]
+#[cfg_attr(test, derive(ts_rs::TS), ts(export))]
 #[serde(rename_all = "camelCase")]
 pub struct TuneInfo {
     pub name: String,
@@ -228,6 +229,7 @@ pub fn remove_tune(tunes_dir: &Path, name: &str) -> Result<(), String> {
 
 /// One track as a project file records it.
 #[derive(Debug, Clone, Serialize, Deserialize)]
+#[cfg_attr(test, derive(ts_rs::TS), ts(export))]
 #[serde(rename_all = "camelCase")]
 pub struct ProjectTrack {
     pub name: String,
@@ -252,6 +254,7 @@ pub struct ProjectTrack {
 /// A stem kept in a project: the tracks its track was mixed from. Offsets are
 /// from the start of the stem. A track inside may be a stem itself.
 #[derive(Debug, Clone, Serialize, Deserialize)]
+#[cfg_attr(test, derive(ts_rs::TS), ts(export))]
 #[serde(rename_all = "camelCase")]
 pub struct ProjectStem {
     pub id: String,
@@ -269,13 +272,18 @@ pub struct StemToSave {
 /// A pattern kept in a project. The grid belongs to the UI, so it is stored as
 /// it came, row ids and all.
 #[derive(Debug, Clone, Serialize, Deserialize)]
+#[cfg_attr(test, derive(ts_rs::TS), ts(export))]
 pub struct SavedPattern {
     pub id: String,
     pub name: String,
+    /// Kept as raw JSON so a field this version doesn't know survives a save;
+    /// to the UI it is a `Pattern`.
+    #[cfg_attr(test, ts(as = "crate::audio::pattern::Pattern"))]
     pub pattern: serde_json::Value,
 }
 
 #[derive(Debug, Serialize, Deserialize)]
+#[cfg_attr(test, derive(ts_rs::TS), ts(export))]
 #[serde(rename_all = "camelCase")]
 pub struct ProjectFile {
     pub version: u32,
@@ -293,6 +301,7 @@ pub struct ProjectFile {
 
 /// A saved project, as the open dialog lists it.
 #[derive(Debug, Serialize)]
+#[cfg_attr(test, derive(ts_rs::TS), ts(export))]
 #[serde(rename_all = "camelCase")]
 pub struct ProjectSummary {
     pub name: String,
@@ -449,6 +458,7 @@ const MAX_BEATS_FILE_BYTES: u64 = 20 * 1024 * 1024;
 /// One pattern track in a beats file: where it sits and how it is mixed. Its
 /// audio is not stored; it is rendered again from its pattern.
 #[derive(Debug, Clone, Serialize, Deserialize)]
+#[cfg_attr(test, derive(ts_rs::TS), ts(export))]
 #[serde(rename_all = "camelCase")]
 pub struct BeatTrack {
     pub name: String,
@@ -466,6 +476,7 @@ pub struct BeatTrack {
 /// them. Tracks of plain audio are left out, so the file stays small and can
 /// be shared or kept in version control.
 #[derive(Debug, Serialize, Deserialize)]
+#[cfg_attr(test, derive(ts_rs::TS), ts(export))]
 #[serde(rename_all = "camelCase")]
 pub struct BeatsFile {
     pub format: String,
@@ -640,6 +651,7 @@ struct RecoveryMeta {
 
 /// An autosave waiting to be restored, as the launch prompt describes it.
 #[derive(Debug, Serialize)]
+#[cfg_attr(test, derive(ts_rs::TS), ts(export))]
 #[serde(rename_all = "camelCase")]
 pub struct RecoveryInfo {
     pub project_name: Option<String>,

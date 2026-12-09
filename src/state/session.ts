@@ -31,7 +31,6 @@ import type {
   BeatTrack,
   ClipInfo,
   NewTrackSource,
-  OpenedProject,
   Pattern,
   ProjectItem,
   SavedPattern,
@@ -442,8 +441,15 @@ export function closeAll() {
   });
 }
 
+/** What can replace the session: a project opened (with its stems), or a beats file (with none). */
+export interface SessionContents {
+  tracks: Track[];
+  patterns: SavedPattern[];
+  stems?: Stem[];
+}
+
 /** Swaps the whole session for an opened project's tracks, patterns and stems. Undo starts afresh. */
-export function replaceSession(opened: OpenedProject) {
+export function replaceSession(opened: SessionContents) {
   clearHistory();
   set({
     tracks: opened.tracks,

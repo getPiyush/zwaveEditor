@@ -11,7 +11,7 @@ import {
   saveProject,
   type RecoveryInfo,
 } from "../lib/api";
-import type { OpenedProject, WorkspaceInfo } from "../types";
+import type { ImportedBeats, OpenedProject, WorkspaceInfo } from "../types";
 import { patternDraftOpen } from "./beat";
 import { isCancelled, runJob } from "./jobs";
 import { notify, setProjectDialog, setSaveError, show, useDialogs } from "./dialogs";
@@ -88,7 +88,7 @@ export function openedProject(name: string, opened: OpenedProject) {
 }
 
 /** A beats file was imported: named after the file, but not saved in the workspace until it is. */
-export function importedBeats(beats: OpenedProject & { name: string }) {
+export function importedBeats(beats: ImportedBeats) {
   replaceSession(beats);
   setProjectName(beats.name || null);
   resetEditing();

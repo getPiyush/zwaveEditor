@@ -3,7 +3,15 @@ import { listen } from "@tauri-apps/api/event";
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import { open, save } from "@tauri-apps/plugin-dialog";
 
+import type { MenuItemState } from "../bindings/MenuItemState";
+import type { ProjectTrackSetting } from "../bindings/ProjectTrackSetting";
+import type { StemSetting } from "../bindings/StemSetting";
+import type { TrackSetting } from "../bindings/TrackSetting";
+import type { RecoveryInfo } from "../bindings/RecoveryInfo";
+import type { VoiceChain } from "../bindings/VoiceChain";
 import { isRunningInTauri } from "./tauri";
+
+export type { MenuItemState, RecoveryInfo, VoiceChain };
 
 import type {
   ClipInfo,
@@ -104,7 +112,7 @@ export function closeClip(clipId: number): Promise<void> {
  * A track is silent if it is muted, left out of the master, or another track
  * is soloed.
  */
-function mixSettings(tracks: Track[]) {
+function mixSettings(tracks: Track[]): TrackSetting[] {
   const anySoloed = tracks.some((track) => track.soloed);
   return tracks.map((track) => ({
     clipId: track.clip.id,
@@ -308,15 +316,6 @@ export function adjustVolume(
   });
 }
 
-/** Which voice tools to run; omitted ones are skipped. Mirrors `voice::VoiceChain`. */
-export interface VoiceChain {
-  highPassHz?: number;
-  denoise?: number;
-  deEss?: number;
-  clarityDb?: number;
-  level?: boolean;
-}
-
 /** The one-click "Enhance voice" settings. */
 export const VOICE_PRESET: VoiceChain = {
   highPassHz: 80,
@@ -432,7 +431,7 @@ export function previewState(): Promise<PreviewState> {
 }
 
 /** Tracks as the backend stages them for a project. */
-function stagedTracks(list: Track[]) {
+function stagedTracks(list: Track[]): ProjectTrackSetting[] {
   return list.map((track) => ({
     clipId: track.clip.id,
     gain: track.gain,
@@ -446,7 +445,7 @@ function stagedTracks(list: Track[]) {
   }));
 }
 
-function stagedStems(stems: Stem[]) {
+function stagedStems(stems: Stem[]): StemSetting[] {
   return stems.map((stem) => ({ id: stem.id, name: stem.name, tracks: stagedTracks(stem.tracks) }));
 }
 
@@ -465,14 +464,6 @@ export function saveProject(
     stems: stagedStems(stems),
     job: job ?? null,
   });
-}
-
-/** An autosave left by an earlier run, waiting to be restored. */
-export interface RecoveryInfo {
-  projectName: string | null;
-  /** Seconds since the Unix epoch. */
-  savedAt: number;
-  trackCount: number;
 }
 
 /**
@@ -636,14 +627,6 @@ export function analyzeVocal(clipId: number): Promise<VocalAnalysis> {
  */
 export function previewBeatWithVocal(pattern: Pattern, vocal: VocalPreview | null): Promise<void> {
   return invoke("preview_beat_with_vocal", { pattern, vocal });
-}
-
-/** How one item of the native menu should look right now. */
-export interface MenuItemState {
-  id: string;
-  enabled: boolean;
-  /** A new label, as when Undo names its step. */
-  text?: string;
 }
 
 export function updateMenu(items: MenuItemState[]): Promise<void> {

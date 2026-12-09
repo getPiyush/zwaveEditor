@@ -14,6 +14,7 @@ pub const LIMIT_THRESHOLD: f32 = 0.944;
 const RELEASE_SECONDS: f32 = 0.15;
 
 #[derive(Debug, Clone, Copy, Deserialize, PartialEq)]
+#[cfg_attr(test, derive(ts_rs::TS), ts(export))]
 #[serde(rename_all = "camelCase")]
 pub struct MasterBus {
     pub gain: f32,

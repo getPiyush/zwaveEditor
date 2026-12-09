@@ -25,6 +25,7 @@ use crate::workspace::{
 
 /// Everything the UI needs to describe an imported file.
 #[derive(Serialize)]
+#[cfg_attr(test, derive(ts_rs::TS), ts(export))]
 #[serde(rename_all = "camelCase")]
 pub struct ClipInfo {
     pub id: u64,
@@ -67,6 +68,7 @@ fn clip_info(id: u64, entry: &ClipEntry) -> ClipInfo {
 pub struct Jobs(Mutex<HashMap<u64, Arc<AtomicBool>>>);
 
 #[derive(Serialize, Clone)]
+#[cfg_attr(test, derive(ts_rs::TS), ts(export))]
 #[serde(rename_all = "camelCase")]
 struct JobProgress {
     job: u64,
@@ -148,6 +150,7 @@ fn insert_clip(store: &ClipStore, audio: DecodedAudio, name: String, path: Strin
 }
 
 #[derive(Serialize)]
+#[cfg_attr(test, derive(ts_rs::TS), ts(export))]
 #[serde(rename_all = "camelCase")]
 pub struct PeakData {
     pub clip_id: u64,
@@ -160,6 +163,7 @@ pub struct PeakData {
 
 /// One track's contribution to the mix, as the UI has it staged.
 #[derive(Deserialize)]
+#[cfg_attr(test, derive(ts_rs::TS), ts(export))]
 #[serde(rename_all = "camelCase")]
 pub struct TrackSetting {
     pub clip_id: u64,
@@ -167,13 +171,16 @@ pub struct TrackSetting {
     pub muted: bool,
     /// Where the track starts on the session timeline, in seconds.
     #[serde(default)]
+    #[cfg_attr(test, ts(as = "Option<f64>", optional))]
     pub offset_secs: f64,
     /// Reverb, delay, wet and dry.
     #[serde(default)]
+    #[cfg_attr(test, ts(optional = nullable))]
     pub fx: Option<TrackFx>,
 }
 
 #[derive(Serialize)]
+#[cfg_attr(test, derive(ts_rs::TS), ts(export))]
 #[serde(rename_all = "camelCase")]
 pub struct TransportState {
     pub playing: bool,
@@ -627,6 +634,7 @@ pub fn transport_state(engine: State<AudioEngine>) -> TransportState {
 }
 
 #[derive(Serialize)]
+#[cfg_attr(test, derive(ts_rs::TS), ts(export))]
 #[serde(rename_all = "camelCase")]
 pub struct InputDeviceInfo {
     pub sample_rate: u32,
@@ -667,6 +675,7 @@ pub fn stop_recording(
 
 /// A take saved as a file, ready for a pattern row to play.
 #[derive(Serialize)]
+#[cfg_attr(test, derive(ts_rs::TS), ts(export))]
 pub struct RecordedSample {
     pub path: String,
     pub name: String,
@@ -867,6 +876,7 @@ pub async fn insert_audio_file(
 }
 
 #[derive(Serialize)]
+#[cfg_attr(test, derive(ts_rs::TS), ts(export))]
 #[serde(rename_all = "camelCase")]
 pub struct WorkspaceInfo {
     pub path: String,
@@ -924,6 +934,7 @@ pub async fn add_tunes(app: AppHandle, paths: Vec<String>) -> Result<AddedTunes,
 }
 
 #[derive(Serialize)]
+#[cfg_attr(test, derive(ts_rs::TS), ts(export))]
 #[serde(rename_all = "camelCase")]
 pub struct AddedTunes {
     pub tunes: Vec<TuneInfo>,
@@ -1017,6 +1028,7 @@ pub fn preview_pause(engine: State<AudioEngine>) {
 }
 
 #[derive(Serialize)]
+#[cfg_attr(test, derive(ts_rs::TS), ts(export))]
 #[serde(rename_all = "camelCase")]
 pub struct PreviewState {
     /// The tune that is loaded, playing or paused.
@@ -1038,6 +1050,7 @@ pub fn preview_state(engine: State<AudioEngine>) -> PreviewState {
 
 /// One track of a project being saved: which clip, and how it is staged.
 #[derive(Deserialize)]
+#[cfg_attr(test, derive(ts_rs::TS), ts(export))]
 #[serde(rename_all = "camelCase")]
 pub struct ProjectTrackSetting {
     pub clip_id: u64,
@@ -1046,17 +1059,22 @@ pub struct ProjectTrackSetting {
     pub soloed: bool,
     pub in_master: bool,
     #[serde(default)]
+    #[cfg_attr(test, ts(as = "Option<f64>", optional))]
     pub offset_secs: f64,
     #[serde(default)]
+    #[cfg_attr(test, ts(optional = nullable))]
     pub pattern_id: Option<String>,
     #[serde(default)]
+    #[cfg_attr(test, ts(optional = nullable))]
     pub fx: Option<TrackFx>,
     #[serde(default)]
+    #[cfg_attr(test, ts(optional = nullable))]
     pub stem_id: Option<String>,
 }
 
 /// A stem in a project being saved: the tracks its track was mixed from.
 #[derive(Deserialize)]
+#[cfg_attr(test, derive(ts_rs::TS), ts(export))]
 #[serde(rename_all = "camelCase")]
 pub struct StemSetting {
     pub id: String,
@@ -1066,6 +1084,7 @@ pub struct StemSetting {
 
 /// One track of a project that was opened, shaped like the UI's own `Track`.
 #[derive(Serialize)]
+#[cfg_attr(test, derive(ts_rs::TS), ts(export))]
 #[serde(rename_all = "camelCase")]
 pub struct OpenedTrack {
     pub clip: ClipInfo,
@@ -1075,15 +1094,19 @@ pub struct OpenedTrack {
     pub in_master: bool,
     pub offset: f64,
     #[serde(skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(test, ts(optional))]
     pub pattern_id: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(test, ts(optional))]
     pub fx: Option<TrackFx>,
     #[serde(skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(test, ts(optional))]
     pub stem_id: Option<String>,
 }
 
 /// A stem of a project that was opened, its tracks loaded as clips.
 #[derive(Serialize)]
+#[cfg_attr(test, derive(ts_rs::TS), ts(export))]
 pub struct OpenedStem {
     pub id: String,
     pub name: String,
@@ -1092,6 +1115,7 @@ pub struct OpenedStem {
 
 /// A project that was opened: its tracks, every pattern kept in it, and its stems.
 #[derive(Serialize)]
+#[cfg_attr(test, derive(ts_rs::TS), ts(export))]
 pub struct OpenedProject {
     pub tracks: Vec<OpenedTrack>,
     pub patterns: Vec<SavedPattern>,
@@ -1346,16 +1370,19 @@ fn open_project_from(
 
 /// One track of a saved project, as listed before any audio is loaded.
 #[derive(Serialize)]
+#[cfg_attr(test, derive(ts_rs::TS), ts(export))]
 #[serde(rename_all = "camelCase")]
 pub struct ProjectTrackSummary {
     pub index: usize,
     pub name: String,
     #[serde(skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(test, ts(optional))]
     pub pattern_id: Option<String>,
 }
 
 /// What a saved project holds, for picking parts of it to bring into this session.
 #[derive(Serialize)]
+#[cfg_attr(test, derive(ts_rs::TS), ts(export))]
 pub struct ProjectContents {
     pub tracks: Vec<ProjectTrackSummary>,
     pub patterns: Vec<SavedPattern>,
@@ -1442,6 +1469,7 @@ pub fn read_beats(path: String) -> Result<workspace::BeatsFile, String> {
 
 /// A beats file that was imported, ready to replace the session.
 #[derive(Serialize)]
+#[cfg_attr(test, derive(ts_rs::TS), ts(export))]
 pub struct ImportedBeats {
     pub name: String,
     pub tracks: Vec<OpenedTrack>,
@@ -1563,6 +1591,7 @@ pub async fn analyze_vocal(app: AppHandle, clip_id: u64) -> Result<VocalAnalysis
 
 /// Where in a vocal a beat preview starts, and how loud the voice is under it.
 #[derive(Deserialize)]
+#[cfg_attr(test, derive(ts_rs::TS), ts(export))]
 #[serde(rename_all = "camelCase")]
 pub struct VocalPreview {
     pub clip_id: u64,

@@ -15,6 +15,7 @@ use super::export::{write_wav_with, BitDepth};
 
 /// What an export is written as. Sent by the UI as `{ kind, ... }`.
 #[derive(Debug, Clone, Copy, Deserialize)]
+#[cfg_attr(test, derive(ts_rs::TS), ts(export))]
 #[serde(tag = "kind", rename_all = "camelCase", rename_all_fields = "camelCase")]
 pub enum ExportFormat {
     Wav { bit_depth: BitDepth },

@@ -39,3 +39,6 @@ lto = true
 opt-level = 3
 panic = "abort"
 strip = true
+
+[dev-dependencies]
+ts-rs = { version = "12.0.1", features = ["serde-json-impl"] }
