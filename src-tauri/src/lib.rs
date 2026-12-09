@@ -93,6 +93,10 @@ pub fn run() {
             commands::stop_pattern_preview,
             commands::analyze_vocal,
             commands::preview_beat_with_vocal,
+            commands::autosave_session,
+            commands::recovery_info,
+            commands::open_recovery,
+            commands::clear_recovery,
         ])
         .run(tauri::generate_context!())
         .expect("error while running zwaveEditor");

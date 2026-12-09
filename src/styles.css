@@ -301,6 +301,14 @@ button:disabled {
   color: var(--danger);
 }
 
+.menu__shortcut {
+  margin-left: auto;
+  padding-left: 24px;
+  color: var(--text-dim);
+  font-family: inherit;
+  font-size: 12px;
+}
+
 .menu__check {
   display: inline-block;
   width: 20px;
@@ -966,6 +974,10 @@ button:disabled {
 .statusbar__label {
   margin-right: 6px;
   color: var(--text-dim);
+}
+
+.statusbar__notice {
+  color: var(--accent-soft);
 }
 
 .statusbar__hint {

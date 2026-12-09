@@ -59,8 +59,10 @@ order to work in.
 ## User experience
 
 - [ ] **U1. Save and recovery (most important)**
-  - [ ] Autosave to a recovery folder every N seconds; offer restore on launch.
-  - [ ] Shortcuts: ⌘S, ⌘⇧S, ⌘O, ⌘E, ⌘⇧Z, ⌘A.
+  - [x] Autosave to a recovery folder every N seconds; offer restore on launch.
+    Every 15 s while there is unsaved work, to `<workspace>/.recovery/session`;
+    unchanged audio is not rewritten. Paused inside a stem.
+  - [x] Shortcuts: ⌘S, ⌘⇧S, ⌘O, ⌘E, ⌘A. (⌘⇧Z waits on A5's redo.)
   - [ ] Recent projects on the empty screen.
 - [ ] **U2. Native menu bar** (File, Edit, View, Transport with shortcuts); keep
   the hamburger for mobile.

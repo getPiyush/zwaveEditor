@@ -16,8 +16,8 @@ use crate::audio::analysis::{self, VocalAnalysis};
 use crate::audio::{decode, edit, export, peaks, voice, ClipEntry, ClipStore, Clipboard};
 use crate::audio::decode::DecodedAudio;
 use crate::workspace::{
-    self, BeatTrack, ProjectStem, ProjectSummary, ProjectTrack, SavedPattern, StemToSave, TuneInfo,
-    Workspace,
+    self, BeatTrack, ProjectStem, ProjectSummary, ProjectTrack, RecoveryInfo, RecoveryStem,
+    RecoveryTrack, SavedPattern, StemToSave, TuneInfo, Workspace,
 };
 
 /// Everything the UI needs to describe an imported file.
@@ -1049,23 +1049,127 @@ fn resolve_project_tracks(
         let (audio, track_name) = store.with(setting.clip_id, |entry| {
             (std::sync::Arc::clone(&entry.audio), entry.name.clone())
         })?;
-        resolved.push((
-            ProjectTrack {
-                name: track_name,
-                file: String::new(),
-                gain: setting.gain,
-                muted: setting.muted,
-                soloed: setting.soloed,
-                in_master: setting.in_master,
-                offset_secs: start_offset(setting.offset_secs),
-                pattern_id: setting.pattern_id,
-                fx: setting.fx,
-                stem_id: setting.stem_id,
-            },
-            audio,
-        ));
+        resolved.push((project_track(setting, track_name), audio));
     }
     Ok(resolved)
+}
+
+/// A staged track as a project records it; `file` is filled in when written.
+fn project_track(setting: ProjectTrackSetting, name: String) -> ProjectTrack {
+    ProjectTrack {
+        name,
+        file: String::new(),
+        gain: setting.gain,
+        muted: setting.muted,
+        soloed: setting.soloed,
+        in_master: setting.in_master,
+        offset_secs: start_offset(setting.offset_secs),
+        pattern_id: setting.pattern_id,
+        fx: setting.fx,
+        stem_id: setting.stem_id,
+    }
+}
+
+/// Autosaves and clears of the recovery copy go one at a time.
+static RECOVERY_LOCK: Mutex<()> = Mutex::new(());
+
+/// Identifies this run of the app. Clip ids restart at 1 on every launch, so
+/// recovery audio is keyed by run as well, or a new clip 3 could be mistaken
+/// for an old clip 3 already on disk.
+fn run_id() -> u64 {
+    static RUN: std::sync::OnceLock<u64> = std::sync::OnceLock::new();
+    *RUN.get_or_init(|| {
+        std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap_or_default()
+            .as_nanos() as u64
+    })
+}
+
+/// Pairs each staged track with its clip's audio, keyed by run, clip and
+/// version so unchanged audio is not written again.
+fn resolve_recovery_tracks(
+    store: &ClipStore,
+    tracks: Vec<ProjectTrackSetting>,
+) -> Result<Vec<RecoveryTrack>, String> {
+    tracks
+        .into_iter()
+        .map(|setting| {
+            let clip_id = setting.clip_id;
+            let (audio, name, version) = store.with(clip_id, |entry| {
+                (std::sync::Arc::clone(&entry.audio), entry.name.clone(), entry.version)
+            })?;
+            Ok(RecoveryTrack {
+                track: project_track(setting, name),
+                audio,
+                key: format!("{}-{clip_id}-{version}", run_id()),
+            })
+        })
+        .collect()
+}
+
+/// Writes the session to the workspace's recovery folder, for restoring after
+/// a crash. `project_name` is the project it belongs to, if it has been saved
+/// or opened as one.
+#[tauri::command]
+pub async fn autosave_session(
+    app: AppHandle,
+    project_name: Option<String>,
+    tracks: Vec<ProjectTrackSetting>,
+    patterns: Vec<SavedPattern>,
+    stems: Option<Vec<StemSetting>>,
+) -> Result<(), String> {
+    off_main(app, move |app| {
+        let store = app.state::<ClipStore>();
+        let tracks = resolve_recovery_tracks(&store, tracks)?;
+        let stems = stems
+            .unwrap_or_default()
+            .into_iter()
+            .map(|stem| {
+                Ok(RecoveryStem {
+                    id: stem.id,
+                    name: stem.name,
+                    tracks: resolve_recovery_tracks(&store, stem.tracks)?,
+                })
+            })
+            .collect::<Result<Vec<_>, String>>()?;
+        let _one_at_a_time = RECOVERY_LOCK.lock().unwrap();
+        workspace::write_recovery(
+            &app.state::<Workspace>().recovery_dir(),
+            project_name,
+            tracks,
+            patterns,
+            stems,
+        )
+    })
+    .await
+}
+
+/// The autosave left by an earlier run, if there is one.
+#[tauri::command]
+pub fn recovery_info(workspace: State<Workspace>) -> Option<RecoveryInfo> {
+    workspace::recovery_info(&workspace.recovery_dir())
+}
+
+/// Opens the autosave as `open_project` opens a project. The autosave stays on
+/// disk until the next one replaces it, so a crash straight after loses nothing.
+#[tauri::command]
+pub async fn open_recovery(app: AppHandle) -> Result<OpenedProject, String> {
+    off_main(app, move |app| {
+        let read = workspace::read_recovery(&app.state::<Workspace>().recovery_dir());
+        open_project_from(read, &app.state())
+    })
+    .await
+}
+
+/// Throws the autosave away: the work was saved, or the user chose to discard it.
+#[tauri::command]
+pub async fn clear_recovery(app: AppHandle) -> Result<(), String> {
+    off_main(app, move |app| {
+        let _one_at_a_time = RECOVERY_LOCK.lock().unwrap();
+        workspace::clear_recovery(&app.state::<Workspace>().recovery_dir())
+    })
+    .await
 }
 
 #[tauri::command]
@@ -1080,7 +1184,15 @@ pub async fn open_project(app: AppHandle, name: String) -> Result<OpenedProject,
 }
 
 fn open_project_blocking(name: String, workspace: &Workspace, store: &ClipStore) -> Result<OpenedProject, String> {
-    let (project, dir) = workspace::read_project(&workspace.projects_dir(), &name)?;
+    open_project_from(workspace::read_project(&workspace.projects_dir(), &name), store)
+}
+
+/// Loads a project that was read from disk, with the folder its audio is in.
+fn open_project_from(
+    read: Result<(workspace::ProjectFile, PathBuf), String>,
+    store: &ClipStore,
+) -> Result<OpenedProject, String> {
+    let (project, dir) = read?;
     let patterns = project.patterns;
 
     // Decode everything before opening anything, so a bad file opens nothing.

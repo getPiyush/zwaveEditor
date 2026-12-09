@@ -8,6 +8,7 @@
 //!     project.json            the track list and mixer settings
 //!     audio/track-01.wav      each track's audio, edits included
 //!     audio/stem-01-track-01.wav  the tracks inside each stem
+//!   .recovery/session/        the last autosave of unsaved work (see `write_recovery`)
 //! ```
 //!
 //! A stem is a track made by mixing other tracks together. The stem's own
@@ -20,6 +21,7 @@
 //! Folders are created the first time something is written to them, so merely
 //! pointing at a workspace leaves the disk alone.
 
+use std::collections::HashSet;
 use std::path::{Component, Path, PathBuf};
 use std::sync::{Arc, Mutex};
 use std::time::{SystemTime, UNIX_EPOCH};
@@ -36,6 +38,9 @@ const PROJECTS_DIR: &str = "projects";
 const SAMPLES_DIR: &str = "samples";
 const PROJECT_FILE: &str = "project.json";
 const PROJECT_VERSION: u32 = 1;
+const RECOVERY_DIR: &str = ".recovery";
+const RECOVERY_SESSION: &str = "session";
+const RECOVERY_META: &str = "recovery.json";
 
 #[derive(Default, Serialize, Deserialize)]
 struct Settings {
@@ -116,6 +121,12 @@ impl Workspace {
 
     pub fn samples_dir(&self) -> PathBuf {
         self.root().join(SAMPLES_DIR)
+    }
+
+    /// Where unsaved work is autosaved. Hidden, and outside `projects/`, so it
+    /// never shows up as a project.
+    pub fn recovery_dir(&self) -> PathBuf {
+        self.root().join(RECOVERY_DIR)
     }
 }
 
@@ -599,4 +610,144 @@ fn unique_path(candidate: PathBuf) -> PathBuf {
         }
     }
     candidate
+}
+
+/// What the recovery copy says about itself, beside its project file.
+#[derive(Default, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct RecoveryMeta {
+    /// The project the session was opened from or saved as, if any.
+    project_name: Option<String>,
+}
+
+/// An autosave waiting to be restored, as the launch prompt describes it.
+#[derive(Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct RecoveryInfo {
+    pub project_name: Option<String>,
+    /// Seconds since the Unix epoch.
+    pub saved_at: u64,
+    pub track_count: usize,
+}
+
+/// A track for the recovery copy. `key` names its audio file, so it must
+/// change whenever the audio does (clip id and version, say).
+pub struct RecoveryTrack {
+    pub track: ProjectTrack,
+    pub audio: Arc<DecodedAudio>,
+    pub key: String,
+}
+
+pub struct RecoveryStem {
+    pub id: String,
+    pub name: String,
+    pub tracks: Vec<RecoveryTrack>,
+}
+
+/// Autosaves the session into `recovery_dir`, in the same layout as a project
+/// so it opens the same way.
+///
+/// Unlike `save_project`, audio files are named by `RecoveryTrack::key` and
+/// kept between autosaves: a file already on disk is not written again, so an
+/// autosave after a gain change rewrites only the project file. The project
+/// file is replaced last, by rename, so a crash mid-way leaves the previous
+/// autosave whole. Audio nothing points at any more is removed afterwards.
+pub fn write_recovery(
+    recovery_dir: &Path,
+    project_name: Option<String>,
+    tracks: Vec<RecoveryTrack>,
+    patterns: Vec<SavedPattern>,
+    stems: Vec<RecoveryStem>,
+) -> Result<(), String> {
+    let dir = recovery_dir.join(RECOVERY_SESSION);
+    let audio_dir = dir.join("audio");
+    std::fs::create_dir_all(&audio_dir)
+        .map_err(|e| format!("could not create the recovery folder: {e}"))?;
+
+    let mut referenced = HashSet::new();
+    let mut place = |list: Vec<RecoveryTrack>| -> Result<Vec<ProjectTrack>, String> {
+        list.into_iter()
+            .map(|RecoveryTrack { mut track, audio, key }| {
+                let file_name = format!("{key}.wav");
+                let path = audio_dir.join(&file_name);
+                if !path.exists() {
+                    let partial = audio_dir.join(format!(".{file_name}.partial"));
+                    export::write_wav(&partial, &audio.channels, audio.sample_rate, BitDepth::Float32)
+                        .map_err(|e| format!("{}: {e}", track.name))?;
+                    std::fs::rename(&partial, &path).map_err(|e| format!("could not autosave: {e}"))?;
+                }
+                track.file = format!("audio/{file_name}");
+                referenced.insert(file_name);
+                Ok(track)
+            })
+            .collect()
+    };
+    let tracks = place(tracks)?;
+    let stems = stems
+        .into_iter()
+        .map(|stem| Ok(ProjectStem { id: stem.id, name: stem.name, tracks: place(stem.tracks)? }))
+        .collect::<Result<Vec<_>, String>>()?;
+
+    let project = ProjectFile {
+        version: PROJECT_VERSION,
+        saved_at: SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .unwrap_or_default()
+            .as_secs(),
+        tracks,
+        patterns,
+        stems,
+    };
+    let meta = RecoveryMeta { project_name };
+    write_replacing(&dir.join(RECOVERY_META), &serde_json::to_string_pretty(&meta).map_err(|e| e.to_string())?)?;
+    write_replacing(&dir.join(PROJECT_FILE), &serde_json::to_string_pretty(&project).map_err(|e| e.to_string())?)?;
+
+    if let Ok(entries) = std::fs::read_dir(&audio_dir) {
+        for entry in entries.flatten() {
+            let name = entry.file_name().to_string_lossy().into_owned();
+            if !referenced.contains(&name) {
+                let _ = std::fs::remove_file(entry.path());
+            }
+        }
+    }
+    Ok(())
+}
+
+/// Writes `text` to `path` through a temporary file and a rename, so a reader
+/// sees either the old file or the new one, never half of one.
+fn write_replacing(path: &Path, text: &str) -> Result<(), String> {
+    let mut partial = path.as_os_str().to_owned();
+    partial.push(".partial");
+    let partial = PathBuf::from(partial);
+    std::fs::write(&partial, text).map_err(|e| format!("could not autosave: {e}"))?;
+    std::fs::rename(&partial, path).map_err(|e| format!("could not autosave: {e}"))
+}
+
+/// The autosave in `recovery_dir`, if there is one that can be read.
+pub fn recovery_info(recovery_dir: &Path) -> Option<RecoveryInfo> {
+    let dir = recovery_dir.join(RECOVERY_SESSION);
+    let project = read_project_file(&dir).ok()?;
+    let meta: RecoveryMeta = std::fs::read_to_string(dir.join(RECOVERY_META))
+        .ok()
+        .and_then(|text| serde_json::from_str(&text).ok())
+        .unwrap_or_default();
+    Some(RecoveryInfo {
+        project_name: meta.project_name,
+        saved_at: project.saved_at,
+        track_count: project.tracks.len(),
+    })
+}
+
+/// Reads the autosave like `read_project` reads a project.
+pub fn read_recovery(recovery_dir: &Path) -> Result<(ProjectFile, PathBuf), String> {
+    read_project(recovery_dir, RECOVERY_SESSION)
+}
+
+/// Throws the autosave away, once the work it holds was saved or discarded.
+pub fn clear_recovery(recovery_dir: &Path) -> Result<(), String> {
+    match std::fs::remove_dir_all(recovery_dir.join(RECOVERY_SESSION)) {
+        Ok(()) => Ok(()),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(()),
+        Err(e) => Err(format!("could not clear the autosave: {e}")),
+    }
 }

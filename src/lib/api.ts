@@ -415,6 +415,25 @@ export function previewState(): Promise<PreviewState> {
   return invoke<PreviewState>("preview_state");
 }
 
+/** Tracks as the backend stages them for a project. */
+function stagedTracks(list: Track[]) {
+  return list.map((track) => ({
+    clipId: track.clip.id,
+    gain: track.gain,
+    muted: track.muted,
+    soloed: track.soloed,
+    inMaster: track.inMaster,
+    offsetSecs: track.offset,
+    patternId: track.patternId,
+    fx: track.fx ?? null,
+    stemId: track.stemId ?? null,
+  }));
+}
+
+function stagedStems(stems: Stem[]) {
+  return stems.map((stem) => ({ id: stem.id, name: stem.name, tracks: stagedTracks(stem.tracks) }));
+}
+
 /** Saves the session into the workspace. Returns the project's folder. */
 export function saveProject(
   name: string,
@@ -422,24 +441,52 @@ export function saveProject(
   patterns: SavedPattern[],
   stems: Stem[] = [],
 ): Promise<string> {
-  const staged = (list: Track[]) =>
-    list.map((track) => ({
-      clipId: track.clip.id,
-      gain: track.gain,
-      muted: track.muted,
-      soloed: track.soloed,
-      inMaster: track.inMaster,
-      offsetSecs: track.offset,
-      patternId: track.patternId,
-      fx: track.fx ?? null,
-      stemId: track.stemId ?? null,
-    }));
   return invoke<string>("save_project", {
     name,
-    tracks: staged(tracks),
+    tracks: stagedTracks(tracks),
     patterns,
-    stems: stems.map((stem) => ({ id: stem.id, name: stem.name, tracks: staged(stem.tracks) })),
+    stems: stagedStems(stems),
   });
+}
+
+/** An autosave left by an earlier run, waiting to be restored. */
+export interface RecoveryInfo {
+  projectName: string | null;
+  /** Seconds since the Unix epoch. */
+  savedAt: number;
+  trackCount: number;
+}
+
+/**
+ * Autosaves the session to the workspace's recovery folder. Audio that hasn't
+ * changed since the last autosave isn't written again.
+ */
+export function autosaveSession(
+  projectName: string | null,
+  tracks: Track[],
+  patterns: SavedPattern[],
+  stems: Stem[] = [],
+): Promise<void> {
+  return invoke("autosave_session", {
+    projectName,
+    tracks: stagedTracks(tracks),
+    patterns,
+    stems: stagedStems(stems),
+  });
+}
+
+export function recoveryInfo(): Promise<RecoveryInfo | null> {
+  return invoke<RecoveryInfo | null>("recovery_info");
+}
+
+/** Opens the autosave like `openProject`. It stays on disk until replaced or cleared. */
+export function openRecovery(): Promise<OpenedProject> {
+  return invoke<OpenedProject>("open_recovery");
+}
+
+/** Throws the autosave away, once its work is saved or discarded. */
+export function clearRecovery(): Promise<void> {
+  return invoke("clear_recovery");
 }
 
 export function listProjects(): Promise<ProjectSummary[]> {

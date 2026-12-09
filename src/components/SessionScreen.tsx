@@ -1,21 +1,27 @@
 import { Fragment, useCallback, useEffect, useMemo, useRef, useState } from "react";
 
 import {
+  clearRecovery,
   closeWindow,
   getWorkspace,
   onWindowClose,
+  openRecovery,
+  recoveryInfo,
   repeatRange,
+  saveProject,
   setWorkspace,
   stopRecording,
   transportPause,
   transportPlay,
   transportSeek,
+  type RecoveryInfo,
 } from "../lib/api";
 import { gridSeconds } from "../lib/beat";
 import { formatTime } from "../lib/format";
 import { nextStemName, stemsUsedBy } from "../lib/stem";
 import { isRunningInTauri } from "../lib/tauri";
 import { usePlayhead, type Playhead } from "../lib/playhead";
+import { useAutosave } from "../lib/useAutosave";
 import { useTransport } from "../lib/useTransport";
 import { clampView, trackEnd, xToTime, zoomView } from "../lib/waveform";
 import type {
@@ -139,6 +145,21 @@ function PastePointText({
   );
 }
 
+const IS_MAC = typeof navigator !== "undefined" && /Mac|iPhone|iPad/.test(navigator.userAgent);
+
+/** A shortcut as this platform writes it: ⌘⇧S on a Mac, Ctrl+Shift+S elsewhere. */
+function shortcut(key: string, shift = false): string {
+  return IS_MAC ? `⌘${shift ? "⇧" : ""}${key}` : `Ctrl+${shift ? "Shift+" : ""}${key}`;
+}
+
+/** When an autosave was made, in words. */
+function describeSavedAt(seconds: number): string {
+  return new Date(seconds * 1000).toLocaleString(undefined, {
+    dateStyle: "medium",
+    timeStyle: "short",
+  });
+}
+
 /** Everything a saved project records, to tell whether the session has moved on from it. */
 function sessionSnapshot(tracks: Track[], patterns: SavedPattern[], stems: Stem[]): string {
   const staged = (list: Track[]) =>
@@ -250,6 +271,12 @@ export function SessionScreen({
   // about the session; count it as unsaved until back at the top.
   const hasUnsavedWork = insideStem || (snapshot !== EMPTY_SESSION && snapshot !== savedSnapshot);
   const [showClosePrompt, setShowClosePrompt] = useState(false);
+  // An autosave from a run that ended with unsaved work. "checking" until the
+  // backend answers; autosaving waits until the user has decided about it.
+  const [recovery, setRecovery] = useState<RecoveryInfo | "checking" | null>("checking");
+  // A short message in the status bar, such as "Saved".
+  const [notice, setNotice] = useState<string | null>(null);
+  const [saveError, setSaveError] = useState<string | null>(null);
   // The save dialog was opened by the close prompt, so a save also closes the app.
   const [closeAfterSave, setCloseAfterSave] = useState(false);
 
@@ -264,6 +291,82 @@ export function SessionScreen({
       }),
     [],
   );
+  useEffect(() => {
+    let active = true;
+    recoveryInfo()
+      .then((info) => {
+        if (active) setRecovery(info);
+      })
+      .catch(() => {
+        // Not inside Tauri: nothing to restore.
+        if (active) setRecovery(null);
+      });
+    return () => {
+      active = false;
+    };
+  }, []);
+
+  useAutosave({
+    tracks,
+    patterns,
+    stems: stemsUsedBy(tracks, stems),
+    projectName,
+    snapshot,
+    hasUnsavedWork,
+    enabled: recovery === null && !insideStem,
+  });
+
+  useEffect(() => {
+    if (notice === null) return;
+    const timer = window.setTimeout(() => setNotice(null), 2500);
+    return () => window.clearTimeout(timer);
+  }, [notice]);
+
+  const restoreRecovery = useCallback(async (info: RecoveryInfo) => {
+    try {
+      const opened = await openRecovery();
+      onProjectOpened(opened);
+      setProjectName(info.projectName);
+      // Restored work is still unsaved: savedSnapshot stays as it is.
+      setSelection(null);
+      setLastEdited(null);
+      setRecovery(null);
+    } catch (err) {
+      setSaveError(`Could not restore the autosave: ${err instanceof Error ? err.message : String(err)}`);
+      setRecovery(null);
+    }
+  }, [onProjectOpened]);
+
+  const discardRecovery = useCallback(() => {
+    setRecovery(null);
+    void clearRecovery().catch(() => {});
+  }, []);
+
+  const canSave = !insideStem && (tracks.length > 0 || patterns.length > 0);
+
+  // ⌘S: save over the project this session belongs to, or ask for a name the
+  // first time.
+  const quickSave = useCallback(async () => {
+    if (insideStem) {
+      setNotice("Go back to the session to save");
+      return;
+    }
+    if (!canSave) return;
+    if (projectName === null) {
+      setProjectDialog("save");
+      return;
+    }
+    const saving = snapshot;
+    try {
+      await saveProject(projectName, tracks, patterns, stemsUsedBy(tracks, stems));
+      setSavedSnapshot(saving);
+      setSaveError(null);
+      setNotice(`Saved "${projectName}"`);
+    } catch (err) {
+      setSaveError(err instanceof Error ? err.message : String(err));
+    }
+  }, [insideStem, canSave, projectName, snapshot, tracks, patterns, stems]);
+
   const [workspace, setWorkspaceInfo] = useState<WorkspaceInfo | null>(null);
   // Where the tune being dragged out of the panel would land right now.
   const [tuneDrop, setTuneDrop] = useState<TuneDrop | null>(null);
@@ -573,6 +676,7 @@ export function SessionScreen({
   useEffect(() => {
     const onKeyDown = (event: KeyboardEvent) => {
       // While a question is open, nothing else should touch the session.
+      if (recovery !== null && recovery !== "checking") return;
       if (showClosePrompt) {
         if (event.key === "Escape") setShowClosePrompt(false);
         return;
@@ -594,6 +698,19 @@ export function SessionScreen({
           void paste();
         } else if (key === "r" && selection) {
           setShowRepeat(true);
+        } else if (key === "s" && event.shiftKey) {
+          if (canSave) setProjectDialog("save");
+        } else if (key === "s") {
+          void quickSave();
+        } else if (key === "o") {
+          if (!insideStem) setProjectDialog("open");
+        } else if (key === "a" && (selectedTrack ?? activeTrack)) {
+          // Select the whole of the track being worked on.
+          const track = (selectedTrack ?? activeTrack)!;
+          arrowSelectRef.current = null;
+          setSelection({ clipId: track.clip.id, start: 0, end: track.clip.durationSecs });
+        } else if (key === "e") {
+          if (tracks.some((track) => track.inMaster)) setShowExport(true);
         } else {
           return;
         }
@@ -666,6 +783,11 @@ export function SessionScreen({
     state.ready,
     removingClipId,
     showClosePrompt,
+    recovery,
+    canSave,
+    quickSave,
+    insideStem,
+    tracks,
   ]);
 
   const inMasterCount = tracks.filter((track) => track.inMaster).length;
@@ -724,18 +846,32 @@ export function SessionScreen({
               },
               {
                 label: "Open project…",
+                shortcut: shortcut("O"),
                 onSelect: () => setProjectDialog("open"),
                 disabled: insideStem,
                 title: insideStem ? "Go back to the session to open a project" : undefined,
               },
               {
-                label: "Save project…",
+                label: "Save",
+                shortcut: shortcut("S"),
+                onSelect: () => void quickSave(),
+                disabled: !canSave,
+                title: insideStem
+                  ? "Go back to the session to save"
+                  : projectName
+                    ? `Save over "${projectName}"`
+                    : undefined,
+              },
+              {
+                label: "Save as…",
+                shortcut: shortcut("S", true),
                 onSelect: () => setProjectDialog("save"),
-                disabled: insideStem || (tracks.length === 0 && patterns.length === 0),
+                disabled: !canSave,
                 title: insideStem ? "Go back to the session to save" : undefined,
               },
               {
                 label: "Export…",
+                shortcut: shortcut("E"),
                 onSelect: () => setShowExport(true),
                 disabled: inMasterCount === 0,
               },
@@ -889,6 +1025,7 @@ export function SessionScreen({
       )}
 
       {error && <p className="session__error">{error}</p>}
+      {saveError && <p className="session__error">{saveError}</p>}
 
       <TransportBar
         state={state}
@@ -1045,6 +1182,7 @@ export function SessionScreen({
           <span className="statusbar__label">Selection</span>
           {selection ? formatTime(selection.end - selection.start) : "—"}
         </span>
+        {notice && <span className="statusbar__notice" role="status">{notice}</span>}
         <span className="statusbar__hint">
           drag or click + ←/→ to select · ⌘/Ctrl + C / X / V copy, cut, paste · ⌘/Ctrl + drag move track · space play/pause · ⌘/Ctrl + scroll zoom · shift + scroll pan
         </span>
@@ -1178,6 +1316,26 @@ export function SessionScreen({
         />
       )}
 
+      {recovery !== null && recovery !== "checking" && (
+        <ConfirmDialog
+          title="Restore unsaved work?"
+          message={`${
+            recovery.projectName ? `Changes to "${recovery.projectName}"` : "A session"
+          } (${recovery.trackCount} track${recovery.trackCount === 1 ? "" : "s"}) weren't saved when zwaveEditor last closed. The last autosave is from ${describeSavedAt(
+            recovery.savedAt,
+          )}.${tracks.length > 0 ? " Restoring replaces the tracks open now." : ""}`}
+          // The dialog focuses its cancel button, so that is the safe choice:
+          // Enter restores, and losing the work takes the red button.
+          cancelText="Restore"
+          confirmText="Discard"
+          isDangerous={true}
+          dismissable={false}
+          onTop={true}
+          onCancel={() => void restoreRecovery(recovery)}
+          onConfirm={discardRecovery}
+        />
+      )}
+
       {showClosePrompt && (
         <ConfirmDialog
           title={
@@ -1201,7 +1359,12 @@ export function SessionScreen({
           isDangerous={!hasUnsavedWork || insideStem}
           onTop={true}
           secondaryText={hasUnsavedWork && !insideStem ? "Don't save" : undefined}
-          onSecondary={() => void closeWindow()}
+          onSecondary={() => {
+            // The user chose to lose this work, so don't offer it back next launch.
+            void clearRecovery()
+              .catch(() => {})
+              .finally(() => void closeWindow());
+          }}
           onConfirm={() => {
             setShowClosePrompt(false);
             if (hasUnsavedWork && !insideStem) {
