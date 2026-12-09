@@ -1,6 +1,7 @@
 import { useState } from "react";
 
 import { exportMaster, exportTracks, pickDirectory, pickSavePath } from "../lib/api";
+import { isCancelled, runJob } from "../state/jobs";
 import type { ExportFormat, MasterBus, Track } from "../types";
 
 interface Props {
@@ -104,7 +105,8 @@ export function ExportDialog({ tracks, master, onClose }: Props) {
       const message = await action();
       if (message) setResult(message);
     } catch (err) {
-      setError(err instanceof Error ? err.message : String(err));
+      if (isCancelled(err)) setResult("Export cancelled; nothing was written.");
+      else setError(err instanceof Error ? err.message : String(err));
     } finally {
       setBusy(false);
     }
@@ -117,7 +119,9 @@ export function ExportDialog({ tracks, master, onClose }: Props) {
         extension: kind,
       });
       if (!path) return null;
-      const written = await exportMaster(selected, path, format, master);
+      const written = await runJob("Exporting the master mix", (job) =>
+        exportMaster(selected, path, format, master, job),
+      );
       return `Wrote the master mix to ${written}`;
     });
 
@@ -125,10 +129,13 @@ export function ExportDialog({ tracks, master, onClose }: Props) {
     run(async () => {
       const directory = await pickDirectory();
       if (!directory) return null;
-      const written = await exportTracks(
-        selected.map((track) => track.clip.id),
-        directory,
-        format,
+      const written = await runJob(`Exporting ${selected.length} ${selected.length === 1 ? "track" : "tracks"}`, (job) =>
+        exportTracks(
+          selected.map((track) => track.clip.id),
+          directory,
+          format,
+          job,
+        ),
       );
       return `Wrote ${written.length} ${written.length === 1 ? "file" : "files"} to ${directory}`;
     });

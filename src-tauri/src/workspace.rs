@@ -31,6 +31,7 @@ use serde::{Deserialize, Serialize};
 use crate::audio::decode::DecodedAudio;
 use crate::audio::export::{self, BitDepth};
 use crate::audio::fx::TrackFx;
+use crate::audio::progress::Progress;
 use crate::audio::pattern::Pattern;
 
 const TUNES_DIR: &str = "tunes";
@@ -327,7 +328,7 @@ pub fn save_project(
     tracks: Vec<(ProjectTrack, Arc<DecodedAudio>)>,
     patterns: Vec<SavedPattern>,
 ) -> Result<PathBuf, String> {
-    save_project_with_stems(projects_dir, name, tracks, patterns, Vec::new())
+    save_project_with_stems(projects_dir, name, tracks, patterns, Vec::new(), &Progress::none())
 }
 
 /// `save_project`, also writing the tracks inside each stem.
@@ -337,6 +338,7 @@ pub fn save_project_with_stems(
     tracks: Vec<(ProjectTrack, Arc<DecodedAudio>)>,
     patterns: Vec<SavedPattern>,
     stems: Vec<StemToSave>,
+    progress: &Progress,
 ) -> Result<PathBuf, String> {
     if tracks.is_empty() && patterns.is_empty() {
         return Err("there are no tracks to save".to_string());
@@ -351,7 +353,7 @@ pub fn save_project_with_stems(
     std::fs::create_dir_all(staging.join("audio"))
         .map_err(|e| format!("could not create the project folder: {e}"))?;
 
-    let written = write_project(&staging, tracks, patterns, stems).and_then(|()| {
+    let written = write_project(&staging, tracks, patterns, stems, progress).and_then(|()| {
         if target.exists() {
             std::fs::remove_dir_all(&target)
                 .map_err(|e| format!("could not replace the old project: {e}"))?;
@@ -370,8 +372,21 @@ fn write_project(
     tracks: Vec<(ProjectTrack, Arc<DecodedAudio>)>,
     patterns: Vec<SavedPattern>,
     stems: Vec<StemToSave>,
+    progress: &Progress,
 ) -> Result<(), String> {
-    let saved = write_tracks(dir, "audio/track", tracks)?;
+    // Each track's share of the bar is its share of all the audio written.
+    let frames = |list: &[(ProjectTrack, Arc<DecodedAudio>)]| -> usize {
+        list.iter().map(|(_, audio)| audio.frame_count().max(1)).sum()
+    };
+    let total = (frames(&tracks) + stems.iter().map(|s| frames(&s.tracks)).sum::<usize>()).max(1);
+    let mut written = 0usize;
+    let mut write = |prefix: &str, list: Vec<(ProjectTrack, Arc<DecodedAudio>)>| {
+        let size = frames(&list);
+        let part = progress.part(written as f32 / total as f32, (written + size) as f32 / total as f32);
+        written += size;
+        write_tracks(dir, prefix, list, &part)
+    };
+    let saved = write("audio/track", tracks)?;
     let stems = stems
         .into_iter()
         .enumerate()
@@ -380,7 +395,7 @@ fn write_project(
             Ok(ProjectStem {
                 id: stem.id,
                 name: stem.name,
-                tracks: write_tracks(dir, &prefix, stem.tracks)?,
+                tracks: write(&prefix, stem.tracks)?,
             })
         })
         .collect::<Result<Vec<_>, String>>()?;
@@ -405,18 +420,21 @@ fn write_tracks(
     dir: &Path,
     prefix: &str,
     tracks: Vec<(ProjectTrack, Arc<DecodedAudio>)>,
+    progress: &Progress,
 ) -> Result<Vec<ProjectTrack>, String> {
-    let mut saved = Vec::with_capacity(tracks.len());
+    let count = tracks.len();
+    let mut saved = Vec::with_capacity(count);
     for (index, (mut track, audio)) in tracks.into_iter().enumerate() {
         track.file = format!("{prefix}-{:02}.wav", index + 1);
         // Float keeps the samples exactly as they are in memory.
-        export::write_wav(
+        export::write_wav_with(
             &dir.join(&track.file),
             &audio.channels,
             audio.sample_rate,
             BitDepth::Float32,
+            &progress.share(index, count),
         )
-        .map_err(|e| format!("{}: {e}", track.name))?;
+        .map_err(|e| if crate::audio::progress::is_cancelled(&e) { e } else { format!("{}: {e}", track.name) })?;
         saved.push(track);
     }
     Ok(saved)

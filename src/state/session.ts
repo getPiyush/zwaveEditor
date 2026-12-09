@@ -40,6 +40,7 @@ import type {
   Track,
 } from "../types";
 import { offerAsVocal, useBeat, changeBeat, type PatternEditor } from "./beat";
+import { isCancelled, runJob } from "./jobs";
 import {
   clearHistory,
   enterStem,
@@ -186,6 +187,11 @@ export function savedStems(state: SessionState = get()): Stem[] {
 
 // ----- Helpers -----
 
+/** Records a failure for the user to see. A cancellation they asked for is not one. */
+function fail(err: unknown) {
+  if (!isCancelled(err)) set({ error: message(err) });
+}
+
 function message(err: unknown): string {
   return err instanceof Error ? err.message : String(err);
 }
@@ -243,7 +249,7 @@ async function clipCommand(label: string, run: () => Promise<ClipInfo>): Promise
     set({ error: null });
     return true;
   } catch (err) {
-    set({ error: message(err) });
+    fail(err);
     return false;
   }
 }
@@ -269,8 +275,10 @@ export async function openPaths(paths: string[]) {
     set({ importing: name });
     try {
       if (!isSupportedFile(path)) throw new Error("unsupported file type");
-      imported.push(newTrack(await importAudio(path)));
+      imported.push(newTrack(await runJob(`Importing ${name}`, (job) => importAudio(path, job))));
     } catch (err) {
+      // Cancelling one file stops the batch; what came in before it stays.
+      if (isCancelled(err)) break;
       failures.push(`${name}: ${message(err)}`);
     }
   }
@@ -298,7 +306,7 @@ export async function browseForFiles() {
   try {
     await openPaths(await pickAudioFiles());
   } catch (err) {
-    set({ error: message(err) });
+    fail(err);
   }
 }
 
@@ -319,7 +327,7 @@ export async function copySelection(selection: Selection): Promise<number | null
     set({ error: null });
     return length;
   } catch (err) {
-    set({ error: message(err) });
+    fail(err);
     return null;
   }
 }
@@ -337,13 +345,14 @@ export async function renameTrack(clipId: number, name: string) {
     if (from !== undefined) recordRename(clipId, from, clip.name);
     set({ error: null });
   } catch (err) {
-    set({ error: message(err) });
+    fail(err);
   }
 }
 
 /** Joins a whole file onto a track, before or after what is there. */
 export function insertFile(clipId: number, path: string, atEnd: boolean) {
-  return clipCommand("Insert file", () => insertAudioFile(clipId, path, atEnd));
+  const name = path.split(/[\\/]/).pop() ?? path;
+  return clipCommand("Insert file", () => runJob(`Adding ${name}`, (job) => insertAudioFile(clipId, path, atEnd, job)));
 }
 
 /** Puts a clip edited elsewhere (a dialog, say) back on its track, recording the edit. */
@@ -411,7 +420,7 @@ export async function addNewTrack(source: NewTrackSource, offset: number): Promi
     set({ error: null });
     return clip.id;
   } catch (err) {
-    set({ error: message(err) });
+    fail(err);
     return null;
   }
 }
@@ -467,7 +476,11 @@ export async function commitPattern(pattern: Pattern, editor: PatternEditor) {
   if (saved && editor.updating) {
     const linked = get().tracks.filter((t) => t.patternId === saved.id);
     const clips = await Promise.all(
-      linked.map((t) => renderPattern(pattern, t.clip.name.replace(/\d+(\.\d+)? BPM$/, `${pattern.bpm} BPM`))),
+      linked.map((t) =>
+        runJob(`Rendering ${t.clip.name}`, (job) =>
+          renderPattern(pattern, t.clip.name.replace(/\d+(\.\d+)? BPM$/, `${pattern.bpm} BPM`), job),
+        ),
+      ),
     );
     // The old clips close once undo no longer needs them.
     commit("Update pattern", {
@@ -485,7 +498,9 @@ export async function commitPattern(pattern: Pattern, editor: PatternEditor) {
       ? saved
       : { id: newPatternId(), name: `Beat ${get().patterns.length + 1}`, pattern };
 
-  const clip = await renderPattern(pattern, `${entry.name} · ${pattern.bpm} BPM`);
+  const clip = await runJob(`Rendering ${entry.name}`, (job) =>
+    renderPattern(pattern, `${entry.name} · ${pattern.bpm} BPM`, job),
+  );
 
   // New patterns land at the start of the session-grid bar the playhead is in.
   let offset = 0;
@@ -552,7 +567,7 @@ export async function addGeneratedBeat(beat: {
     name: beat.name.replace(/ · \d+(\.\d+)? BPM$/, ""),
     pattern: beat.pattern,
   };
-  const clip = await renderPattern(beat.pattern, beat.name);
+  const clip = await runJob(`Rendering ${beat.name}`, (job) => renderPattern(beat.pattern, beat.name, job));
   commitAdditions("Add beat", { patterns: [entry], stems: [] }, [
     newTrack(clip, { offset: Math.max(0, beat.offset), patternId: entry.id }),
   ]);
@@ -576,7 +591,7 @@ export async function makeStem(clipIds: number[], name: string): Promise<number 
     const start = Math.min(...chosen.map((track) => track.offset));
     const members = chosen.map((track) => ({ ...track, offset: track.offset - start }));
     const stemName = name.trim() || "Stem";
-    const clip = await renderMix(members, stemName);
+    const clip = await runJob(`Mixing ${stemName}`, (job) => renderMix(members, stemName, job));
     const stem: Stem = { id: newStemId(), name: stemName, tracks: members };
     const track = newTrack(clip, { offset: start, stemId: stem.id });
     const current = get().tracks;
@@ -587,7 +602,7 @@ export async function makeStem(clipIds: number[], name: string): Promise<number 
     set({ error: null });
     return clip.id;
   } catch (err) {
-    set({ error: message(err) });
+    fail(err);
     return null;
   } finally {
     stemBusy = false;
@@ -640,7 +655,10 @@ export async function leaveStems(depth: number) {
         all = all.filter((stem) => stem.id !== level.stemId);
       } else {
         if (mixKey(current) !== level.enteredKey) {
-          const clip = await renderMix(current, stemTrack.clip.name);
+          const tracks = current;
+          const clip = await runJob(`Mixing ${stemTrack.clip.name}`, (job) =>
+            renderMix(tracks, stemTrack.clip.name, job),
+          );
           rendered.push(clip.id);
           parent = parent.map((t) => (t.clip.id === level.clipId ? { ...t, clip } : t));
         }
@@ -661,7 +679,7 @@ export async function leaveStems(depth: number) {
     void transportSeek(at).catch(() => {});
   } catch (err) {
     rendered.forEach((id) => void closeClip(id));
-    set({ error: message(err) });
+    fail(err);
   } finally {
     stemBusy = false;
     set({ mixingStem: false });
@@ -674,7 +692,7 @@ export async function leaveStems(depth: number) {
  * changed here. The project's own timeline is kept inside the stem.
  */
 async function stemFromProject(project: string, offset: number, adding: Additions): Promise<Track> {
-  const opened = await openProject(project);
+  const opened = await runJob(`Opening ${project}`, (job) => openProject(project, job));
   const nestedStems = opened.stems ?? [];
   try {
     if (opened.tracks.length === 0) throw new Error(`${project} has no tracks to make a stem of`);
@@ -689,7 +707,7 @@ async function stemFromProject(project: string, offset: number, adding: Addition
       };
     };
     const members = opened.tracks.map(adopt);
-    const clip = await renderMix(members, project);
+    const clip = await runJob(`Mixing ${project}`, (job) => renderMix(members, project, job));
     const stem: Stem = { id: newStemId(), name: project, tracks: members };
     const nested = nestedStems.map((s) => ({
       id: stemIds.get(s.id)!,
@@ -728,12 +746,14 @@ async function stemFromBeats(
       const placed = fileTracks.filter((t) => t.patternId === saved.id);
       const label = `${entry.name} · ${entry.pattern.bpm} BPM`;
       if (placed.length === 0) {
-        const clip = await renderPattern(entry.pattern, label);
+        const clip = await runJob(`Rendering ${entry.name}`, (job) => renderPattern(entry.pattern, label, job));
         members.push(newTrack(clip, { patternId: entry.id }));
       }
       // Each track gets a clip of its own, even when tracks share a beat.
       for (const t of placed) {
-        const clip = await renderPattern(entry.pattern, t.name || label);
+        const clip = await runJob(`Rendering ${t.name || entry.name}`, (job) =>
+          renderPattern(entry.pattern, t.name || label, job),
+        );
         members.push({
           clip,
           gain: t.gain,
@@ -749,7 +769,7 @@ async function stemFromBeats(
     const start = Math.min(...members.map((track) => track.offset));
     members.forEach((track) => (track.offset -= start));
     const stemName = name.trim() || "Stem";
-    const clip = await renderMix(members, stemName);
+    const clip = await runJob(`Mixing ${stemName}`, (job) => renderMix(members, stemName, job));
     const stem: Stem = { id: newStemId(), name: stemName, tracks: members };
     adding.stems.push(stem);
     return newTrack(clip, { offset: offset + start, stemId: stem.id });
@@ -787,14 +807,16 @@ export async function addFromProject(item: ProjectItem): Promise<number | null> 
       track = await stemFromBeats(item.project || "beats file", item.name, item.patterns, item.tracks, offset, adding);
     } else {
       const entry = adoptPattern(item.pattern, item.project, adding);
-      const clip = await renderPattern(entry.pattern, `${entry.name} · ${entry.pattern.bpm} BPM`);
+      const clip = await runJob(`Rendering ${entry.name}`, (job) =>
+        renderPattern(entry.pattern, `${entry.name} · ${entry.pattern.bpm} BPM`, job),
+      );
       track = newTrack(clip, { offset, patternId: entry.id });
     }
     commitAdditions(item.kind === "track" ? "Add track" : item.kind === "beat" ? "Add beat" : "Add stem", adding, [track]);
     set({ error: null });
     return track.clip.id;
   } catch (err) {
-    set({ error: message(err) });
+    fail(err);
     return null;
   }
 }

@@ -13,6 +13,7 @@ import {
 } from "../lib/api";
 import type { OpenedProject, WorkspaceInfo } from "../types";
 import { patternDraftOpen } from "./beat";
+import { isCancelled, runJob } from "./jobs";
 import { notify, setProjectDialog, setSaveError, show, useDialogs } from "./dialogs";
 import { resetEditing, toastWithUndo } from "./editing";
 import {
@@ -52,12 +53,14 @@ export async function quickSave() {
   }
   const saving = snapshotOf(session);
   try {
-    await saveProject(projectName, session.tracks, session.patterns, savedStems(session));
+    await runJob(`Saving ${projectName}`, (job) =>
+      saveProject(projectName, session.tracks, session.patterns, savedStems(session), job),
+    );
     markSaved(projectName, saving);
     setSaveError(null);
     notify(`Saved "${projectName}"`);
   } catch (err) {
-    setSaveError(message(err));
+    if (!isCancelled(err)) setSaveError(message(err));
   }
 }
 

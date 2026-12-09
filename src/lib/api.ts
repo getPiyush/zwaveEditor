@@ -68,8 +68,12 @@ export async function pickAudioFiles(): Promise<string[]> {
   return typeof selected === "string" ? [selected] : [];
 }
 
-export function importAudio(path: string): Promise<ClipInfo> {
-  return invoke<ClipInfo>("import_audio", { path });
+/**
+ * Long commands take an optional `job`: an id from `runJob`, under which they
+ * report progress and can be cancelled. A cancelled one fails with "cancelled".
+ */
+export function importAudio(path: string, job?: number): Promise<ClipInfo> {
+  return invoke<ClipInfo>("import_audio", { path, job: job ?? null });
 }
 
 export function getPeaks(
@@ -112,8 +116,8 @@ function mixSettings(tracks: Track[]) {
 }
 
 /** Mixes tracks down into a new clip, for a stem's track. */
-export function renderMix(tracks: Track[], name: string): Promise<ClipInfo> {
-  return invoke<ClipInfo>("render_mix", { tracks: mixSettings(tracks), name });
+export function renderMix(tracks: Track[], name: string, job?: number): Promise<ClipInfo> {
+  return invoke<ClipInfo>("render_mix", { tracks: mixSettings(tracks), name, job: job ?? null });
 }
 
 export function setMix(tracks: Track[]): Promise<void> {
@@ -198,8 +202,9 @@ export function exportTracks(
   clipIds: number[],
   directory: string,
   format: ExportFormat,
+  job?: number,
 ): Promise<string[]> {
-  return invoke<string[]>("export_tracks", { clipIds, directory, format });
+  return invoke<string[]>("export_tracks", { clipIds, directory, format, job: job ?? null });
 }
 
 /** Mixes the selected tracks down to one stereo file. */
@@ -208,12 +213,14 @@ export function exportMaster(
   path: string,
   format: ExportFormat,
   master?: MasterBus,
+  job?: number,
 ): Promise<string> {
   return invoke<string>("export_master", {
     tracks: mixSettings(tracks),
     path,
     format,
     master: master ?? null,
+    job: job ?? null,
   });
 }
 
@@ -324,8 +331,9 @@ export function enhanceVoice(
   start: number,
   end: number,
   chain: VoiceChain,
+  job?: number,
 ): Promise<ClipInfo> {
-  return invoke<ClipInfo>("enhance_voice", { clipId, startSecs: start, endSecs: end, chain });
+  return invoke<ClipInfo>("enhance_voice", { clipId, startSecs: start, endSecs: end, chain, job: job ?? null });
 }
 
 export function fadeIn(clipId: number, start: number, end: number): Promise<ClipInfo> {
@@ -373,8 +381,8 @@ export function invertRange(clipId: number, start: number, end: number): Promise
 }
 
 /** Joins a whole audio file onto a clip, before its start or after its end. */
-export function insertAudioFile(clipId: number, path: string, atEnd: boolean): Promise<ClipInfo> {
-  return invoke<ClipInfo>("insert_audio_file", { clipId, path, atEnd });
+export function insertAudioFile(clipId: number, path: string, atEnd: boolean, job?: number): Promise<ClipInfo> {
+  return invoke<ClipInfo>("insert_audio_file", { clipId, path, atEnd, job: job ?? null });
 }
 
 export function getWorkspace(): Promise<WorkspaceInfo> {
@@ -448,12 +456,14 @@ export function saveProject(
   tracks: Track[],
   patterns: SavedPattern[],
   stems: Stem[] = [],
+  job?: number,
 ): Promise<string> {
   return invoke<string>("save_project", {
     name,
     tracks: stagedTracks(tracks),
     patterns,
     stems: stagedStems(stems),
+    job: job ?? null,
   });
 }
 
@@ -502,8 +512,8 @@ export function listProjects(): Promise<ProjectSummary[]> {
 }
 
 /** Loads a project's tracks as new clips, and its patterns, ready to replace the session. */
-export function openProject(name: string): Promise<OpenedProject> {
-  return invoke<OpenedProject>("open_project", { name });
+export function openProject(name: string, job?: number): Promise<OpenedProject> {
+  return invoke<OpenedProject>("open_project", { name, job: job ?? null });
 }
 
 /** Lists a project's tracks and patterns, without loading any audio. */
@@ -601,8 +611,8 @@ export function setMaster(master: MasterBus): Promise<void> {
 }
 
 /** Renders a step pattern into a new clip on the Rust side. */
-export function renderPattern(pattern: Pattern, name: string): Promise<ClipInfo> {
-  return invoke<ClipInfo>("render_pattern", { pattern, name });
+export function renderPattern(pattern: Pattern, name: string, job?: number): Promise<ClipInfo> {
+  return invoke<ClipInfo>("render_pattern", { pattern, name, job: job ?? null });
 }
 
 /** Loops a pattern on its own, outside the timeline. Call again to update it in place. */
@@ -649,6 +659,32 @@ export function onMenuCommand(onChoose: (id: string) => void): () => void {
   let stopped = false;
   let unlisten: (() => void) | undefined;
   listen<string>("menu", (event) => onChoose(event.payload))
+    .then((fn) => {
+      if (stopped) fn();
+      else unlisten = fn;
+    })
+    .catch(() => {
+      /* No event bridge. */
+    });
+  return () => {
+    stopped = true;
+    unlisten?.();
+  };
+}
+
+/** Stops a long command started under `job`. It fails with "cancelled", having changed nothing. */
+export function cancelJob(job: number): Promise<void> {
+  return invoke("cancel_job", { job });
+}
+
+/** Calls `onProgress` as long commands report how far they have got. Returns a function that stops listening. */
+export function onJobProgress(onProgress: (job: number, fraction: number) => void): () => void {
+  if (!isRunningInTauri()) return () => {};
+  let stopped = false;
+  let unlisten: (() => void) | undefined;
+  listen<{ job: number; fraction: number }>("job-progress", (event) =>
+    onProgress(event.payload.job, event.payload.fraction),
+  )
     .then((fn) => {
       if (stopped) fn();
       else unlisten = fn;

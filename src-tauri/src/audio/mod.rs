@@ -9,6 +9,7 @@ pub mod history;
 pub mod master;
 pub mod pattern;
 pub mod peaks;
+pub mod progress;
 pub mod recording;
 pub mod synth;
 pub mod voice;

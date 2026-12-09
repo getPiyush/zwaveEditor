@@ -11,6 +11,7 @@ import {
   VOICE_PRESET,
   type VoiceChain,
 } from "../lib/api";
+import { isCancelled, runJob } from "../state/jobs";
 import type { Selection } from "../types";
 
 import type { ClipInfo } from "../types";
@@ -102,11 +103,13 @@ export function AdjustWaveDialog({ selection, onClipUpdated, onClose }: Props) {
     try {
       setError(null);
       setProcessing(true);
-      const updated = await enhanceVoice(selection.clipId, selection.start, selection.end, chain);
+      const updated = await runJob("Enhancing voice", (job) =>
+        enhanceVoice(selection.clipId, selection.start, selection.end, chain, job),
+      );
       setProcessing(false);
       onClipUpdated(updated, "Enhance voice");
     } catch (err) {
-      setError(err instanceof Error ? err.message : String(err));
+      if (!isCancelled(err)) setError(err instanceof Error ? err.message : String(err));
       setProcessing(false);
     }
   };

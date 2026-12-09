@@ -4,6 +4,7 @@ use std::path::PathBuf;
 use std::sync::Arc;
 
 use zwave_editor_lib::audio::decode::{self, DecodedAudio};
+use zwave_editor_lib::audio::progress::Progress;
 use zwave_editor_lib::workspace::{self, ProjectTrack, SavedPattern, Workspace};
 
 /// A fresh, empty directory for one test.
@@ -321,6 +322,7 @@ fn stems_are_saved_with_their_tracks_and_open_again() {
             name: "Drums".to_string(),
             tracks: vec![(inner, ramp(480, 44_100)), (track("Snare", 0.5), ramp(240, 44_100))],
         }],
+        &Progress::none(),
     )
     .unwrap();
 

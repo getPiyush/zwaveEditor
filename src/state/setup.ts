@@ -8,6 +8,7 @@ import { syncMasterBus } from "./beat";
 import { useDialogs } from "./dialogs";
 import { pruneEditing } from "./editing";
 import { connectNativeMenu } from "./nativeMenu";
+import { listenForJobProgress } from "./jobs";
 import { collectClips } from "./history";
 import { checkForRecovery, guardWindowClose, loadWorkspace } from "./project";
 import {
@@ -51,6 +52,7 @@ function useAppSetup() {
       listenForFileDrops(),
       showErrorsAsToasts(),
       connectNativeMenu(),
+      listenForJobProgress(),
     ];
     return () => cleanups.forEach((cleanup) => cleanup());
   }, []);

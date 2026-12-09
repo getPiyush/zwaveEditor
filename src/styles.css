@@ -2853,6 +2853,58 @@ button:disabled {
   color: var(--text);
 }
 
+.toast--job {
+  min-width: 300px;
+}
+
+.job {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  gap: 6px;
+  min-width: 0;
+}
+
+.job__percent {
+  color: var(--text-dim);
+  font-variant-numeric: tabular-nums;
+}
+
+.job__bar {
+  position: relative;
+  height: 4px;
+  overflow: hidden;
+  border-radius: 2px;
+  background: var(--border);
+}
+
+.job__fill {
+  height: 100%;
+  border-radius: 2px;
+  background: var(--accent);
+  transition: width 120ms linear;
+}
+
+/* No fraction yet: a stripe sweeping across says it's working. */
+.job__bar--busy .job__fill {
+  width: 30%;
+  animation: job-busy 1.1s ease-in-out infinite;
+}
+
+@keyframes job-busy {
+  from {
+    transform: translateX(-100%);
+  }
+  to {
+    transform: translateX(340%);
+  }
+}
+
+.toast__action:disabled {
+  border-color: var(--border);
+  color: var(--text-dim);
+}
+
 @keyframes toast-in {
   from {
     opacity: 0;
@@ -2863,5 +2915,15 @@ button:disabled {
 @media (prefers-reduced-motion: reduce) {
   .toast {
     animation: none;
+  }
+
+  .job__fill {
+    transition: none;
+  }
+
+  .job__bar--busy .job__fill {
+    width: 100%;
+    animation: none;
+    opacity: 0.5;
   }
 }

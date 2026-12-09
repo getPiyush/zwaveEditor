@@ -1,10 +1,12 @@
 //! Tauri commands: the whole surface the UI talks to.
 
+use std::collections::HashMap;
 use std::path::{Path, PathBuf};
-use std::sync::Mutex;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Mutex};
 
 use serde::{Deserialize, Serialize};
-use tauri::{AppHandle, Manager, State};
+use tauri::{AppHandle, Emitter, Manager, State};
 
 use crate::audio::engine::{AudioEngine, Preview, Track};
 use crate::audio::encode::{self, ExportFormat};
@@ -15,6 +17,7 @@ use crate::audio::recording::{self, Recorder, RecordingSource};
 use crate::audio::analysis::{self, VocalAnalysis};
 use crate::audio::{decode, edit, export, peaks, voice, ClipEntry, ClipStore, Clipboard};
 use crate::audio::decode::DecodedAudio;
+use crate::audio::progress::{self, Progress};
 use crate::workspace::{
     self, BeatTrack, ProjectStem, ProjectSummary, ProjectTrack, RecoveryInfo, RecoveryStem,
     RecoveryTrack, SavedPattern, StemToSave, TuneInfo, Workspace,
@@ -55,6 +58,56 @@ fn clip_info(id: u64, entry: &ClipEntry) -> ClipInfo {
         version: entry.version,
         can_undo: entry.can_undo(),
         can_redo: entry.can_redo(),
+    }
+}
+
+/// Long jobs the UI is watching, by the id it gave each, with the flag that
+/// cancels it.
+#[derive(Default)]
+pub struct Jobs(Mutex<HashMap<u64, Arc<AtomicBool>>>);
+
+#[derive(Serialize, Clone)]
+#[serde(rename_all = "camelCase")]
+struct JobProgress {
+    job: u64,
+    fraction: f32,
+}
+
+/// Stops watching a job when it ends, however it ends.
+struct JobGuard {
+    app: AppHandle,
+    job: Option<u64>,
+}
+
+impl Drop for JobGuard {
+    fn drop(&mut self) {
+        if let Some(job) = self.job {
+            self.app.state::<Jobs>().0.lock().unwrap().remove(&job);
+        }
+    }
+}
+
+/// Starts a job the UI asked to watch as `job`: its progress goes out as
+/// `job-progress` events, and `cancel_job` stops it. Without an id, the work
+/// runs unwatched. Keep the guard alive for as long as the job runs.
+fn start_job(app: &AppHandle, job: Option<u64>) -> (Progress, JobGuard) {
+    let guard = JobGuard { app: app.clone(), job };
+    let Some(id) = job else { return (Progress::none(), guard) };
+    let cancelled = Arc::new(AtomicBool::new(false));
+    app.state::<Jobs>().0.lock().unwrap().insert(id, Arc::clone(&cancelled));
+    let emitter = app.clone();
+    let progress = Progress::new(cancelled, move |fraction| {
+        let _ = emitter.emit("job-progress", JobProgress { job: id, fraction });
+    });
+    (progress, guard)
+}
+
+/// Stops a job at its next check. It ends with the error "cancelled", having
+/// changed nothing. A job already finished is left alone.
+#[tauri::command]
+pub fn cancel_job(job: u64, jobs: State<Jobs>) {
+    if let Some(flag) = jobs.0.lock().unwrap().get(&job) {
+        flag.store(true, Ordering::Relaxed);
     }
 }
 
@@ -156,10 +209,12 @@ pub fn take_startup_files(startup: State<StartupFiles>) -> Vec<String> {
 }
 
 #[tauri::command]
-pub async fn import_audio(app: AppHandle, path: String) -> Result<ClipInfo, String> {
+pub async fn import_audio(app: AppHandle, path: String, job: Option<u64>) -> Result<ClipInfo, String> {
+    let (progress, guard) = start_job(&app, job);
     off_main(app, move |app| {
+        let _guard = guard;
         let path_buf = PathBuf::from(&path);
-        let audio = decode::decode_file(&path_buf)?;
+        let audio = decode::decode_file_with(&path_buf, &progress)?;
         let size = std::fs::metadata(&path_buf).map(|m| m.len()).unwrap_or(0);
         insert_clip(&app.state(), audio, file_name(&path_buf), path, size)
     })
@@ -363,8 +418,14 @@ pub async fn export_tracks(
     clip_ids: Vec<u64>,
     directory: String,
     format: ExportFormat,
+    job: Option<u64>,
 ) -> Result<Vec<String>, String> {
-    off_main(app, move |app| export_tracks_blocking(&app.state(), clip_ids, directory, format)).await
+    let (progress, guard) = start_job(&app, job);
+    off_main(app, move |app| {
+        let _guard = guard;
+        export_tracks_blocking(&app.state(), clip_ids, directory, format, &progress)
+    })
+    .await
 }
 
 fn export_tracks_blocking(
@@ -372,13 +433,15 @@ fn export_tracks_blocking(
     clip_ids: Vec<u64>,
     directory: String,
     format: ExportFormat,
+    progress: &Progress,
 ) -> Result<Vec<String>, String> {
     if clip_ids.is_empty() {
         return Err("no tracks are selected for the master".to_string());
     }
 
     let mut written = Vec::new();
-    for clip_id in clip_ids {
+    let count = clip_ids.len();
+    for (index, clip_id) in clip_ids.into_iter().enumerate() {
         let (audio, name) = store.with(clip_id, |entry| {
             (std::sync::Arc::clone(&entry.audio), entry.name.clone())
         })?;
@@ -389,7 +452,7 @@ fn export_tracks_blocking(
             .unwrap_or("track");
         let path = unique_path(Path::new(&directory).join(format!("{stem}.{}", format.extension())));
 
-        encode::write_audio(&path, &audio.channels, audio.sample_rate, format)?;
+        encode::write_audio_with(&path, &audio.channels, audio.sample_rate, format, &progress.share(index, count))?;
         written.push(path.to_string_lossy().to_string());
     }
 
@@ -404,8 +467,14 @@ pub async fn export_master(
     path: String,
     format: ExportFormat,
     master: Option<MasterBus>,
+    job: Option<u64>,
 ) -> Result<String, String> {
-    off_main(app, move |app| export_master_blocking(&app.state(), tracks, path, format, master)).await
+    let (progress, guard) = start_job(&app, job);
+    off_main(app, move |app| {
+        let _guard = guard;
+        export_master_blocking(&app.state(), tracks, path, format, master, &progress)
+    })
+    .await
 }
 
 fn export_master_blocking(
@@ -414,6 +483,7 @@ fn export_master_blocking(
     path: String,
     format: ExportFormat,
     master: Option<MasterBus>,
+    progress: &Progress,
 ) -> Result<String, String> {
     let mut sources = Vec::new();
     let mut sample_rate = 0;
@@ -434,9 +504,11 @@ fn export_master_blocking(
         return Err("no tracks are selected for the master".to_string());
     }
 
-    let rendered = export::render_master_fx(&sources, sample_rate, master.unwrap_or_default());
+    // Mixing and encoding take roughly as long as each other.
+    let rendered =
+        export::render_master_fx_with(&sources, sample_rate, master.unwrap_or_default(), &progress.part(0.0, 0.5))?;
     let path_buf = PathBuf::from(&path);
-    encode::write_audio(&path_buf, &rendered, sample_rate, format)?;
+    encode::write_audio_with(&path_buf, &rendered, sample_rate, format, &progress.part(0.5, 1.0))?;
     Ok(path)
 }
 
@@ -446,11 +518,26 @@ fn export_master_blocking(
 /// stem never moves where the stem ends. Long mixes take a while, so this
 /// stays off the UI thread.
 #[tauri::command]
-pub async fn render_mix(app: AppHandle, tracks: Vec<TrackSetting>, name: String) -> Result<ClipInfo, String> {
-    off_main(app, move |app| render_mix_blocking(&app.state(), tracks, name)).await
+pub async fn render_mix(
+    app: AppHandle,
+    tracks: Vec<TrackSetting>,
+    name: String,
+    job: Option<u64>,
+) -> Result<ClipInfo, String> {
+    let (progress, guard) = start_job(&app, job);
+    off_main(app, move |app| {
+        let _guard = guard;
+        render_mix_blocking(&app.state(), tracks, name, &progress)
+    })
+    .await
 }
 
-fn render_mix_blocking(store: &ClipStore, tracks: Vec<TrackSetting>, name: String) -> Result<ClipInfo, String> {
+fn render_mix_blocking(
+    store: &ClipStore,
+    tracks: Vec<TrackSetting>,
+    name: String,
+    progress: &Progress,
+) -> Result<ClipInfo, String> {
     if tracks.is_empty() {
         return Err("a stem needs at least one track".to_string());
     }
@@ -467,7 +554,7 @@ fn render_mix_blocking(store: &ClipStore, tracks: Vec<TrackSetting>, name: Strin
     }
 
     let audio = decode::DecodedAudio {
-        channels: export::mix_fx(&sources, sample_rate).into(),
+        channels: export::mix_fx_with(&sources, sample_rate, progress)?.into(),
         sample_rate,
         codec: "stem".into(),
         bits_per_sample: None,
@@ -728,11 +815,16 @@ pub async fn enhance_voice(
     start_secs: f64,
     end_secs: f64,
     chain: voice::VoiceChain,
+    job: Option<u64>,
 ) -> Result<ClipInfo, String> {
-    edit_clip(app, clip_id, move |audio| {
+    let (progress, guard) = start_job(&app, job);
+    let result = edit_clip(app, clip_id, move |audio| {
         let (start, end) = edit::frame_range(audio, start_secs, end_secs);
-        voice::enhance(audio, start, end, &chain)
-    }).await
+        voice::enhance_with(audio, start, end, &chain, &progress)
+    })
+    .await;
+    drop(guard);
+    result
 }
 
 #[tauri::command]
@@ -756,9 +848,12 @@ pub async fn insert_audio_file(
     clip_id: u64,
     path: String,
     at_end: bool,
+    job: Option<u64>,
 ) -> Result<ClipInfo, String> {
+    let (progress, guard) = start_job(&app, job);
     off_main(app, move |app| {
-        let insert = decode::decode_file(Path::new(&path))?;
+        let _guard = guard;
+        let insert = decode::decode_file_with(Path::new(&path), &progress)?;
         app.state::<ClipStore>().edit(
             clip_id,
             |audio| {
@@ -908,7 +1003,7 @@ fn preview_project_track_blocking(
         .into_iter()
         .nth(index)
         .ok_or_else(|| format!("{name} has no track {}", index + 1))?;
-    let (_, audio, _, _) = decode_project_track(&dir, track)?;
+    let (_, audio, _, _) = decode_project_track(&dir, track, &Progress::none())?;
     engine.mixer.start_preview(Preview {
         name: key,
         audio: std::sync::Arc::new(audio),
@@ -1011,8 +1106,14 @@ pub async fn save_project(
     tracks: Vec<ProjectTrackSetting>,
     patterns: Vec<SavedPattern>,
     stems: Option<Vec<StemSetting>>,
+    job: Option<u64>,
 ) -> Result<String, String> {
-    off_main(app, move |app| save_project_blocking(name, tracks, patterns, stems, &app.state(), &app.state())).await
+    let (progress, guard) = start_job(&app, job);
+    off_main(app, move |app| {
+        let _guard = guard;
+        save_project_blocking(name, tracks, patterns, stems, &app.state(), &app.state(), &progress)
+    })
+    .await
 }
 
 fn save_project_blocking(
@@ -1022,6 +1123,7 @@ fn save_project_blocking(
     stems: Option<Vec<StemSetting>>,
     workspace: &Workspace,
     store: &ClipStore,
+    progress: &Progress,
 ) -> Result<String, String> {
     let resolved = resolve_project_tracks(store, tracks)?;
     let stems = stems
@@ -1042,6 +1144,7 @@ fn save_project_blocking(
         resolved,
         patterns,
         stems,
+        progress,
     )?;
     Ok(dir.to_string_lossy().to_string())
 }
@@ -1164,7 +1267,7 @@ pub fn recovery_info(workspace: State<Workspace>) -> Option<RecoveryInfo> {
 pub async fn open_recovery(app: AppHandle) -> Result<OpenedProject, String> {
     off_main(app, move |app| {
         let read = workspace::read_recovery(&app.state::<Workspace>().recovery_dir());
-        open_project_from(read, &app.state())
+        open_project_from(read, &app.state(), &Progress::none())
     })
     .await
 }
@@ -1186,27 +1289,37 @@ pub fn list_projects(workspace: State<Workspace>) -> Vec<ProjectSummary> {
 
 /// Loads a project's tracks as new clips. Nothing is opened if any track fails.
 #[tauri::command]
-pub async fn open_project(app: AppHandle, name: String) -> Result<OpenedProject, String> {
-    off_main(app, move |app| open_project_blocking(name, &app.state(), &app.state())).await
-}
-
-fn open_project_blocking(name: String, workspace: &Workspace, store: &ClipStore) -> Result<OpenedProject, String> {
-    open_project_from(workspace::read_project(&workspace.projects_dir(), &name), store)
+pub async fn open_project(app: AppHandle, name: String, job: Option<u64>) -> Result<OpenedProject, String> {
+    let (progress, guard) = start_job(&app, job);
+    off_main(app, move |app| {
+        let _guard = guard;
+        let workspace = app.state::<Workspace>();
+        open_project_from(workspace::read_project(&workspace.projects_dir(), &name), &app.state(), &progress)
+    })
+    .await
 }
 
 /// Loads a project that was read from disk, with the folder its audio is in.
 fn open_project_from(
     read: Result<(workspace::ProjectFile, PathBuf), String>,
     store: &ClipStore,
+    progress: &Progress,
 ) -> Result<OpenedProject, String> {
     let (project, dir) = read?;
     let patterns = project.patterns;
 
     // Decode everything before opening anything, so a bad file opens nothing.
+    // Each track, stems' included, is an equal share of the bar.
+    let count = project.tracks.len() + project.stems.iter().map(|s| s.tracks.len()).sum::<usize>();
+    let decoded_so_far = std::cell::Cell::new(0);
     let decode_all = |tracks: Vec<ProjectTrack>| {
         tracks
             .into_iter()
-            .map(|track| decode_project_track(&dir, track))
+            .map(|track| {
+                let share = progress.share(decoded_so_far.get(), count);
+                decoded_so_far.set(decoded_so_far.get() + 1);
+                decode_project_track(&dir, track, &share)
+            })
             .collect::<Result<Vec<_>, String>>()
     };
     let decoded = decode_all(project.tracks)?;
@@ -1276,7 +1389,7 @@ pub async fn import_project_track(app: AppHandle, name: String, index: usize) ->
             .nth(index)
             .ok_or_else(|| format!("{name} has no track {}", index + 1))?;
         // One track comes as audio; the stem it was mixed from stays behind.
-        let mut opened = insert_project_track(&app.state(), decode_project_track(&dir, track)?)?;
+        let mut opened = insert_project_track(&app.state(), decode_project_track(&dir, track, &Progress::none())?)?;
         opened.stem_id = None;
         Ok(opened)
     })
@@ -1285,9 +1398,10 @@ pub async fn import_project_track(app: AppHandle, name: String, index: usize) ->
 
 type LoadedTrack = (ProjectTrack, decode::DecodedAudio, PathBuf, u64);
 
-fn decode_project_track(dir: &Path, track: ProjectTrack) -> Result<LoadedTrack, String> {
+fn decode_project_track(dir: &Path, track: ProjectTrack, progress: &Progress) -> Result<LoadedTrack, String> {
     let path = dir.join(&track.file);
-    let audio = decode::decode_file(&path).map_err(|e| format!("{}: {e}", track.name))?;
+    let audio = decode::decode_file_with(&path, progress)
+        .map_err(|e| if progress::is_cancelled(&e) { e } else { format!("{}: {e}", track.name) })?;
     let size = std::fs::metadata(&path).map(|m| m.len()).unwrap_or(0);
     Ok((track, audio, path, size))
 }
@@ -1392,9 +1506,16 @@ pub fn set_master(master: MasterBus, engine: State<AudioEngine>) {
 /// Renders a step pattern into a new clip, ready to be added as a track. Long
 /// patterns take seconds, so this stays off the UI thread.
 #[tauri::command]
-pub async fn render_pattern(app: AppHandle, pattern: Pattern, name: String) -> Result<ClipInfo, String> {
+pub async fn render_pattern(
+    app: AppHandle,
+    pattern: Pattern,
+    name: String,
+    job: Option<u64>,
+) -> Result<ClipInfo, String> {
+    let (progress, guard) = start_job(&app, job);
     off_main(app, move |app| {
-        let audio = pattern::render(&pattern)?;
+        let _guard = guard;
+        let audio = pattern::render_with(&pattern, &progress)?;
         let size = (audio.frame_count() * audio.channel_count() * 4) as u64;
         let name = if name.trim().is_empty() { "Pattern".to_string() } else { name };
         insert_clip(&app.state(), audio, name.clone(), format!("pattern://{name}"), size)

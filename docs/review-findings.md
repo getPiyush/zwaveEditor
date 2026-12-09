@@ -12,7 +12,7 @@ order to work in.
   window.
   - Make them `async` and do the work in `tauri::async_runtime::spawn_blocking`.
   - Done: every slow command goes through `off_main` (`spawn_blocking`).
-  - Still open, tracked under U3: emit `progress` events and accept cancellation.
+  - Progress events and cancellation: done under U3.
 - [x] **A2. One lock covers every clip during an edit (high).** `ClipStore::edit`
   holds the store-wide mutex while it runs the DSP.
   - Clone the `Arc<DecodedAudio>` and `version` under the lock, run the DSP
@@ -84,8 +84,9 @@ order to work in.
   the hamburger for mobile. (`src-tauri/src/menu.rs`, `src/state/nativeMenu.ts`;
   menu and shortcuts share `src/state/commands.ts`. The hamburger stays on
   desktop too for now.)
-- [ ] **U3. Progress and cancel** for import, export, voice enhancement, stem
-  mixdown and beat generation (needs A1).
+- [x] **U3. Progress and cancel** for import, export, voice enhancement, stem
+  mixdown and beat generation (needs A1). (`src-tauri/src/audio/progress.rs`,
+  `src/state/jobs.ts`; also open and save. Vocal analysis is not covered yet.)
 - [ ] **U4. Less clutter around editing**
   - [ ] Edit bar: keep Copy, Cut, Paste, Delete, Crop as icons; move Repeat,
     Adjust and effects into a right-click menu.

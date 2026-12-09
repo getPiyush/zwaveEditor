@@ -4,6 +4,7 @@
 //! Rendering is a plain function from a `Pattern` to a `DecodedAudio`, in the
 //! same shape as the edits in `edit.rs`, so it is testable without a device.
 
+use super::progress::Progress;
 use std::collections::HashMap;
 use std::path::Path;
 
@@ -194,6 +195,11 @@ impl Pattern {
 /// Sounds that ring past the end wrap round to the start, so the clip loops
 /// seamlessly — repeat it or paste it end to end and every tail carries over.
 pub fn render(pattern: &Pattern) -> Result<DecodedAudio, String> {
+    render_with(pattern, &Progress::none())
+}
+
+/// `render`, reporting progress row by row and stopping if cancelled.
+pub fn render_with(pattern: &Pattern, progress: &Progress) -> Result<DecodedAudio, String> {
     pattern.validate()?;
 
     let rate = PATTERN_RATE as f64;
@@ -208,7 +214,9 @@ pub fn render(pattern: &Pattern) -> Result<DecodedAudio, String> {
     let mut left = vec![0.0f32; total];
     let mut right = vec![0.0f32; total];
 
-    for row in &pattern.rows {
+    let rows = pattern.rows.len();
+    for (row_index, row) in pattern.rows.iter().enumerate() {
+        progress.set(row_index as f32 / rows as f32)?;
         if row.muted || row.gain <= 0.0 || !row.steps.iter().any(|on| *on) {
             continue;
         }

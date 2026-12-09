@@ -21,6 +21,7 @@ pub fn run() {
         .manage(AudioEngine::new())
         .manage(StartupFiles::from_args())
         .manage(Mutex::new(Recorder::new()))
+        .manage(commands::Jobs::default())
         .setup(|app| {
             // Until the user picks a workspace, it lives in their documents.
             let default_root = app
@@ -96,6 +97,7 @@ pub fn run() {
             commands::analyze_vocal,
             commands::preview_beat_with_vocal,
             menu::update_menu,
+            commands::cancel_job,
             commands::autosave_session,
             commands::recovery_info,
             commands::open_recovery,
