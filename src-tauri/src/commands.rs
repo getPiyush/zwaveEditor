@@ -4,7 +4,7 @@ use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 
 use serde::{Deserialize, Serialize};
-use tauri::State;
+use tauri::{AppHandle, Manager, State};
 
 use crate::audio::engine::{AudioEngine, Preview, Track};
 use crate::audio::encode::{self, ExportFormat};
@@ -14,6 +14,7 @@ use crate::audio::pattern::{self, Pattern};
 use crate::audio::recording::{self, Recorder, RecordingSource};
 use crate::audio::analysis::{self, VocalAnalysis};
 use crate::audio::{decode, edit, export, peaks, voice, ClipEntry, ClipStore, Clipboard};
+use crate::audio::decode::DecodedAudio;
 use crate::workspace::{
     self, BeatTrack, ProjectStem, ProjectSummary, ProjectTrack, SavedPattern, StemToSave, TuneInfo,
     Workspace,
@@ -53,6 +54,42 @@ fn clip_info(id: u64, entry: &ClipEntry) -> ClipInfo {
         version: entry.version,
         can_undo: entry.can_undo(),
     }
+}
+
+/// Runs slow work (decoding, DSP, rendering, encoding, disk I/O) on Tauri's
+/// blocking thread pool.
+///
+/// A plain `#[tauri::command]` runs on the main thread and freezes the window
+/// until it returns, and `#[tauri::command(async)]` on a sync function ties up
+/// one of the async runtime's few worker threads instead. Anything that can
+/// take more than a frame goes through here. State is reached through `app`,
+/// since a `State` borrowed from the command can't cross onto another thread.
+async fn off_main<T: Send + 'static>(
+    app: AppHandle,
+    work: impl FnOnce(&AppHandle) -> Result<T, String> + Send + 'static,
+) -> Result<T, String> {
+    tauri::async_runtime::spawn_blocking(move || work(&app))
+        .await
+        .map_err(|e| format!("background task failed: {e}"))?
+}
+
+/// Applies an edit to a clip off the main thread. See `ClipStore::edit` for
+/// what happens when the clip changes while the edit runs.
+async fn edit_clip(
+    app: AppHandle,
+    clip_id: u64,
+    f: impl Fn(&DecodedAudio) -> Result<DecodedAudio, String> + Send + 'static,
+) -> Result<ClipInfo, String> {
+    off_main(app, move |app| {
+        app.state::<ClipStore>().edit(clip_id, f, |entry| clip_info(clip_id, entry))
+    })
+    .await
+}
+
+/// Puts new audio in the store and describes it for the UI.
+fn insert_clip(store: &ClipStore, audio: DecodedAudio, name: String, path: String, size: u64) -> Result<ClipInfo, String> {
+    let id = store.insert(audio, name, path, size);
+    store.with(id, |entry| clip_info(id, entry))
 }
 
 #[derive(Serialize)]
@@ -117,43 +154,52 @@ pub fn take_startup_files(startup: State<StartupFiles>) -> Vec<String> {
 }
 
 #[tauri::command]
-pub fn import_audio(path: String, store: State<ClipStore>) -> Result<ClipInfo, String> {
-    let path_buf = PathBuf::from(&path);
-    let audio = decode::decode_file(&path_buf)?;
-    let size = std::fs::metadata(&path_buf).map(|m| m.len()).unwrap_or(0);
-    let id = store.insert(audio, file_name(&path_buf), path, size);
-    store.with(id, |entry| clip_info(id, entry))
+pub async fn import_audio(app: AppHandle, path: String) -> Result<ClipInfo, String> {
+    off_main(app, move |app| {
+        let path_buf = PathBuf::from(&path);
+        let audio = decode::decode_file(&path_buf)?;
+        let size = std::fs::metadata(&path_buf).map(|m| m.len()).unwrap_or(0);
+        insert_clip(&app.state(), audio, file_name(&path_buf), path, size)
+    })
+    .await
 }
 
+/// Peaks scan every sample in the span, which on a long clip zoomed out is
+/// tens of milliseconds, so they are computed off the main thread and without
+/// the store lock held.
 #[tauri::command]
-pub fn get_peaks(
+pub async fn get_peaks(
+    app: AppHandle,
     clip_id: u64,
     start_frame: usize,
     end_frame: usize,
     width: usize,
-    store: State<ClipStore>,
 ) -> Result<PeakData, String> {
     // Guard against a pathological width; the UI asks for roughly one bucket per pixel.
     let width = width.clamp(1, 8192);
 
-    store.with(clip_id, |entry| {
-        let total = entry.audio.frame_count();
+    off_main(app, move |app| {
+        let audio = app
+            .state::<ClipStore>()
+            .audio(clip_id)
+            .ok_or_else(|| format!("clip {clip_id} is not open"))?;
+        let total = audio.frame_count();
         let start = start_frame.min(total);
         let end = end_frame.clamp(start, total);
 
-        PeakData {
+        Ok(PeakData {
             clip_id,
             start_frame: start,
             end_frame: end,
             width,
-            channels: entry
-                .audio
+            channels: audio
                 .channels
                 .iter()
                 .map(|samples| peaks::compute(samples, start, end, width))
                 .collect(),
-        }
+        })
     })
+    .await
 }
 
 #[tauri::command]
@@ -163,84 +209,77 @@ pub fn close_clip(clip_id: u64, store: State<ClipStore>) {
 
 /// Removes the selected span, closing the gap.
 #[tauri::command]
-pub fn delete_range(
+pub async fn delete_range(
+    app: AppHandle,
     clip_id: u64,
     start_secs: f64,
     end_secs: f64,
-    store: State<ClipStore>,
 ) -> Result<ClipInfo, String> {
-    store.edit(
-        clip_id,
-        |audio| {
-            let (start, end) = edit::frame_range(audio, start_secs, end_secs);
-            edit::delete_range(audio, start, end)
-        },
-        |entry| clip_info(clip_id, entry),
-    )
+    edit_clip(app, clip_id, move |audio| {
+        let (start, end) = edit::frame_range(audio, start_secs, end_secs);
+        edit::delete_range(audio, start, end)
+    }).await
 }
 
 /// Keeps only the selected span.
 #[tauri::command]
-pub fn crop_range(
+pub async fn crop_range(
+    app: AppHandle,
     clip_id: u64,
     start_secs: f64,
     end_secs: f64,
-    store: State<ClipStore>,
 ) -> Result<ClipInfo, String> {
-    store.edit(
-        clip_id,
-        |audio| {
-            let (start, end) = edit::frame_range(audio, start_secs, end_secs);
-            edit::crop_range(audio, start, end)
-        },
-        |entry| clip_info(clip_id, entry),
-    )
+    edit_clip(app, clip_id, move |audio| {
+        let (start, end) = edit::frame_range(audio, start_secs, end_secs);
+        edit::crop_range(audio, start, end)
+    }).await
 }
 
 /// Copies the selected span to the clipboard. Returns its length in seconds.
 #[tauri::command]
-pub fn copy_range(
+pub async fn copy_range(
+    app: AppHandle,
     clip_id: u64,
     start_secs: f64,
     end_secs: f64,
-    store: State<ClipStore>,
-    clipboard: State<Clipboard>,
 ) -> Result<f64, String> {
-    let copied = store.with(clip_id, |entry| {
-        let (start, end) = edit::frame_range(&entry.audio, start_secs, end_secs);
-        edit::copy_range(&entry.audio, start, end)
-    })??;
-    let duration = copied.duration_secs();
-    *clipboard.0.lock().unwrap() = Some(std::sync::Arc::new(copied));
-    Ok(duration)
+    off_main(app, move |app| {
+        let audio = app
+            .state::<ClipStore>()
+            .audio(clip_id)
+            .ok_or_else(|| format!("clip {clip_id} is not open"))?;
+        let (start, end) = edit::frame_range(&audio, start_secs, end_secs);
+        let copied = edit::copy_range(&audio, start, end)?;
+        let duration = copied.duration_secs();
+        *app.state::<Clipboard>().0.lock().unwrap() = Some(std::sync::Arc::new(copied));
+        Ok(duration)
+    })
+    .await
 }
 
 /// Replaces the span with the clipboard; an empty span inserts at that point.
 /// `silence_secs` of blank filler go in ahead of the pasted audio.
 #[tauri::command]
-pub fn paste_range(
+pub async fn paste_range(
+    app: AppHandle,
     clip_id: u64,
     start_secs: f64,
     end_secs: f64,
     silence_secs: f64,
-    store: State<ClipStore>,
-    clipboard: State<Clipboard>,
 ) -> Result<ClipInfo, String> {
-    let copied = clipboard
+    let copied = app
+        .state::<Clipboard>()
         .0
         .lock()
         .unwrap()
         .clone()
         .ok_or_else(|| "nothing has been copied yet".to_string())?;
-    store.edit(
-        clip_id,
-        |audio| {
-            let (start, end) = edit::frame_range(audio, start_secs, end_secs);
-            let silence = (silence_secs.max(0.0) * audio.sample_rate as f64).round() as usize;
-            edit::paste_after_silence(audio, start, end, silence, &copied)
-        },
-        |entry| clip_info(clip_id, entry),
-    )
+    edit_clip(app, clip_id, move |audio| {
+        let (start, end) = edit::frame_range(audio, start_secs, end_secs);
+        let silence = (silence_secs.max(0.0) * audio.sample_rate as f64).round() as usize;
+        edit::paste_after_silence(audio, start, end, silence, &copied)
+    })
+    .await
 }
 
 /// Rate and channel count for a blank track when nothing else suggests one.
@@ -277,22 +316,21 @@ pub fn new_blank_clip(
 
 /// Opens what is on the clipboard as a new clip of its own.
 #[tauri::command]
-pub fn new_clip_from_clipboard(
-    name: String,
-    store: State<ClipStore>,
-    clipboard: State<Clipboard>,
-) -> Result<ClipInfo, String> {
-    let copied = clipboard
-        .0
-        .lock()
-        .unwrap()
-        .clone()
-        .ok_or_else(|| "nothing has been copied yet".to_string())?;
-    let audio = edit::copy_range(&copied, 0, copied.frame_count())?;
-    let size = (audio.frame_count() * audio.channel_count() * 4) as u64;
-    let name = if name.trim().is_empty() { "Copied".to_string() } else { name };
-    let id = store.insert(audio, name.clone(), format!("clipboard://{name}"), size);
-    store.with(id, |entry| clip_info(id, entry))
+pub async fn new_clip_from_clipboard(app: AppHandle, name: String) -> Result<ClipInfo, String> {
+    off_main(app, move |app| {
+        let copied = app
+            .state::<Clipboard>()
+            .0
+            .lock()
+            .unwrap()
+            .clone()
+            .ok_or_else(|| "nothing has been copied yet".to_string())?;
+        let audio = edit::copy_range(&copied, 0, copied.frame_count())?;
+        let size = (audio.frame_count() * audio.channel_count() * 4) as u64;
+        let name = if name.trim().is_empty() { "Copied".to_string() } else { name };
+        insert_clip(&app.state(), audio, name.clone(), format!("clipboard://{name}"), size)
+    })
+    .await
 }
 
 #[tauri::command]
@@ -313,11 +351,20 @@ pub fn rename_clip(clip_id: u64, name: String, store: State<ClipStore>) -> Resul
 /// Writes each clip to its own file in `format` inside `directory`, at its native rate
 /// and channel count. Returns the paths written.
 #[tauri::command]
-pub fn export_tracks(
+pub async fn export_tracks(
+    app: AppHandle,
     clip_ids: Vec<u64>,
     directory: String,
     format: ExportFormat,
-    store: State<ClipStore>,
+) -> Result<Vec<String>, String> {
+    off_main(app, move |app| export_tracks_blocking(&app.state(), clip_ids, directory, format)).await
+}
+
+fn export_tracks_blocking(
+    store: &ClipStore,
+    clip_ids: Vec<u64>,
+    directory: String,
+    format: ExportFormat,
 ) -> Result<Vec<String>, String> {
     if clip_ids.is_empty() {
         return Err("no tracks are selected for the master".to_string());
@@ -344,12 +391,22 @@ pub fn export_tracks(
 
 /// Mixes the selected tracks down to a single stereo file in `format`.
 #[tauri::command]
-pub fn export_master(
+pub async fn export_master(
+    app: AppHandle,
     tracks: Vec<TrackSetting>,
     path: String,
     format: ExportFormat,
     master: Option<MasterBus>,
-    store: State<ClipStore>,
+) -> Result<String, String> {
+    off_main(app, move |app| export_master_blocking(&app.state(), tracks, path, format, master)).await
+}
+
+fn export_master_blocking(
+    store: &ClipStore,
+    tracks: Vec<TrackSetting>,
+    path: String,
+    format: ExportFormat,
+    master: Option<MasterBus>,
 ) -> Result<String, String> {
     let mut sources = Vec::new();
     let mut sample_rate = 0;
@@ -381,12 +438,12 @@ pub fn export_master(
 /// nothing but still counts towards the length, so muting a track inside a
 /// stem never moves where the stem ends. Long mixes take a while, so this
 /// stays off the UI thread.
-#[tauri::command(async)]
-pub fn render_mix(
-    tracks: Vec<TrackSetting>,
-    name: String,
-    store: State<ClipStore>,
-) -> Result<ClipInfo, String> {
+#[tauri::command]
+pub async fn render_mix(app: AppHandle, tracks: Vec<TrackSetting>, name: String) -> Result<ClipInfo, String> {
+    off_main(app, move |app| render_mix_blocking(&app.state(), tracks, name)).await
+}
+
+fn render_mix_blocking(store: &ClipStore, tracks: Vec<TrackSetting>, name: String) -> Result<ClipInfo, String> {
     if tracks.is_empty() {
         return Err("a stem needs at least one track".to_string());
     }
@@ -523,20 +580,21 @@ pub struct RecordedSample {
 
 /// Ends a take and keeps it in the workspace as a sound for pattern rows, with
 /// the silence around it trimmed.
-#[tauri::command(async)]
-pub fn stop_recording_as_sample(
-    recorder: State<Mutex<Recorder>>,
-    workspace: State<Workspace>,
-) -> Result<RecordedSample, String> {
-    let audio = recording::trim_silence(recorder.lock().unwrap().stop()?)?;
-    let path = workspace::save_sample(&workspace.samples_dir(), &audio)?;
-    Ok(RecordedSample {
-        name: path
-            .file_name()
-            .map(|n| n.to_string_lossy().into_owned())
-            .unwrap_or_default(),
-        path: path.to_string_lossy().to_string(),
+#[tauri::command]
+pub async fn stop_recording_as_sample(app: AppHandle) -> Result<RecordedSample, String> {
+    let audio = app.state::<Mutex<Recorder>>().lock().unwrap().stop()?;
+    off_main(app, move |app| {
+        let audio = recording::trim_silence(audio)?;
+        let path = workspace::save_sample(&app.state::<Workspace>().samples_dir(), &audio)?;
+        Ok(RecordedSample {
+            name: path
+                .file_name()
+                .map(|n| n.to_string_lossy().into_owned())
+                .unwrap_or_default(),
+            path: path.to_string_lossy().to_string(),
+        })
     })
+    .await
 }
 
 /// Ends a take and throws it away.
@@ -546,201 +604,164 @@ pub fn cancel_recording(recorder: State<Mutex<Recorder>>) {
 }
 
 #[tauri::command]
-pub fn reverse_range(
+pub async fn reverse_range(
+    app: AppHandle,
     clip_id: u64,
     start_secs: f64,
     end_secs: f64,
-    store: State<ClipStore>,
 ) -> Result<ClipInfo, String> {
-    store.edit(
-        clip_id,
-        |audio| {
-            let (start, end) = edit::frame_range(audio, start_secs, end_secs);
-            edit::reverse_range(audio, start, end)
-        },
-        |entry| clip_info(clip_id, entry),
-    )
+    edit_clip(app, clip_id, move |audio| {
+        let (start, end) = edit::frame_range(audio, start_secs, end_secs);
+        edit::reverse_range(audio, start, end)
+    }).await
 }
 
 #[tauri::command]
-pub fn invert_range(
+pub async fn invert_range(
+    app: AppHandle,
     clip_id: u64,
     start_secs: f64,
     end_secs: f64,
-    store: State<ClipStore>,
 ) -> Result<ClipInfo, String> {
-    store.edit(
-        clip_id,
-        |audio| {
-            let (start, end) = edit::frame_range(audio, start_secs, end_secs);
-            edit::invert_range(audio, start, end)
-        },
-        |entry| clip_info(clip_id, entry),
-    )
+    edit_clip(app, clip_id, move |audio| {
+        let (start, end) = edit::frame_range(audio, start_secs, end_secs);
+        edit::invert_range(audio, start, end)
+    }).await
 }
 
 #[tauri::command]
-pub fn repeat_range(
+pub async fn repeat_range(
+    app: AppHandle,
     clip_id: u64,
     start_secs: f64,
     end_secs: f64,
     count: u32,
-    store: State<ClipStore>,
 ) -> Result<ClipInfo, String> {
-    store.edit(
-        clip_id,
-        |audio| {
-            let (start, end) = edit::frame_range(audio, start_secs, end_secs);
-            edit::repeat_range(audio, start, end, count)
-        },
-        |entry| clip_info(clip_id, entry),
-    )
+    edit_clip(app, clip_id, move |audio| {
+        let (start, end) = edit::frame_range(audio, start_secs, end_secs);
+        edit::repeat_range(audio, start, end, count)
+    }).await
 }
 
 #[tauri::command]
-pub fn fill_range(
+pub async fn fill_range(
+    app: AppHandle,
     clip_id: u64,
     fill_start_secs: f64,
     fill_end_secs: f64,
     source_start_secs: f64,
     source_end_secs: f64,
-    store: State<ClipStore>,
 ) -> Result<ClipInfo, String> {
-    store.edit(
-        clip_id,
-        |audio| {
-            let (fill_start, fill_end) = edit::frame_range(audio, fill_start_secs, fill_end_secs);
-            let (source_start, source_end) =
-                edit::frame_range(audio, source_start_secs, source_end_secs);
-            edit::fill_range(audio, fill_start, fill_end, source_start, source_end)
-        },
-        |entry| clip_info(clip_id, entry),
-    )
+    edit_clip(app, clip_id, move |audio| {
+        let (fill_start, fill_end) = edit::frame_range(audio, fill_start_secs, fill_end_secs);
+        let (source_start, source_end) =
+            edit::frame_range(audio, source_start_secs, source_end_secs);
+        edit::fill_range(audio, fill_start, fill_end, source_start, source_end)
+    }).await
 }
 
 #[tauri::command]
-pub fn adjust_volume(
+pub async fn adjust_volume(
+    app: AppHandle,
     clip_id: u64,
     start_secs: f64,
     end_secs: f64,
     gain: f32,
-    store: State<ClipStore>,
 ) -> Result<ClipInfo, String> {
-    store.edit(
-        clip_id,
-        |audio| {
-            let (start, end) = edit::frame_range(audio, start_secs, end_secs);
-            edit::adjust_volume(audio, start, end, gain)
-        },
-        |entry| clip_info(clip_id, entry),
-    )
+    edit_clip(app, clip_id, move |audio| {
+        let (start, end) = edit::frame_range(audio, start_secs, end_secs);
+        edit::adjust_volume(audio, start, end, gain)
+    }).await
 }
 
 #[tauri::command]
-pub fn fade_in(
+pub async fn fade_in(
+    app: AppHandle,
     clip_id: u64,
     start_secs: f64,
     end_secs: f64,
-    store: State<ClipStore>,
 ) -> Result<ClipInfo, String> {
-    store.edit(
-        clip_id,
-        |audio| {
-            let (start, end) = edit::frame_range(audio, start_secs, end_secs);
-            edit::fade_in(audio, start, end)
-        },
-        |entry| clip_info(clip_id, entry),
-    )
+    edit_clip(app, clip_id, move |audio| {
+        let (start, end) = edit::frame_range(audio, start_secs, end_secs);
+        edit::fade_in(audio, start, end)
+    }).await
 }
 
 #[tauri::command]
-pub fn fade_out(
+pub async fn fade_out(
+    app: AppHandle,
     clip_id: u64,
     start_secs: f64,
     end_secs: f64,
-    store: State<ClipStore>,
 ) -> Result<ClipInfo, String> {
-    store.edit(
-        clip_id,
-        |audio| {
-            let (start, end) = edit::frame_range(audio, start_secs, end_secs);
-            edit::fade_out(audio, start, end)
-        },
-        |entry| clip_info(clip_id, entry),
-    )
+    edit_clip(app, clip_id, move |audio| {
+        let (start, end) = edit::frame_range(audio, start_secs, end_secs);
+        edit::fade_out(audio, start, end)
+    }).await
 }
 
 #[tauri::command]
-pub fn adjust_pitch(
+pub async fn adjust_pitch(
+    app: AppHandle,
     clip_id: u64,
     start_secs: f64,
     end_secs: f64,
     factor: f32,
-    store: State<ClipStore>,
 ) -> Result<ClipInfo, String> {
-    store.edit(
-        clip_id,
-        |audio| {
-            let (start, end) = edit::frame_range(audio, start_secs, end_secs);
-            edit::adjust_pitch(audio, start, end, factor)
-        },
-        |entry| clip_info(clip_id, entry),
-    )
+    edit_clip(app, clip_id, move |audio| {
+        let (start, end) = edit::frame_range(audio, start_secs, end_secs);
+        edit::adjust_pitch(audio, start, end, factor)
+    }).await
 }
 
 #[tauri::command]
-pub fn enhance_voice(
+pub async fn enhance_voice(
+    app: AppHandle,
     clip_id: u64,
     start_secs: f64,
     end_secs: f64,
     chain: voice::VoiceChain,
-    store: State<ClipStore>,
 ) -> Result<ClipInfo, String> {
-    store.edit(
-        clip_id,
-        |audio| {
-            let (start, end) = edit::frame_range(audio, start_secs, end_secs);
-            voice::enhance(audio, start, end, &chain)
-        },
-        |entry| clip_info(clip_id, entry),
-    )
+    edit_clip(app, clip_id, move |audio| {
+        let (start, end) = edit::frame_range(audio, start_secs, end_secs);
+        voice::enhance(audio, start, end, &chain)
+    }).await
 }
 
 #[tauri::command]
-pub fn adjust_time(
+pub async fn adjust_time(
+    app: AppHandle,
     clip_id: u64,
     start_secs: f64,
     end_secs: f64,
     factor: f32,
-    store: State<ClipStore>,
 ) -> Result<ClipInfo, String> {
-    store.edit(
-        clip_id,
-        |audio| {
-            let (start, end) = edit::frame_range(audio, start_secs, end_secs);
-            edit::adjust_time(audio, start, end, factor)
-        },
-        |entry| clip_info(clip_id, entry),
-    )
+    edit_clip(app, clip_id, move |audio| {
+        let (start, end) = edit::frame_range(audio, start_secs, end_secs);
+        edit::adjust_time(audio, start, end, factor)
+    }).await
 }
 
 /// Joins a whole audio file onto a clip: after its end, or before its start.
-#[tauri::command(async)]
-pub fn insert_audio_file(
+#[tauri::command]
+pub async fn insert_audio_file(
+    app: AppHandle,
     clip_id: u64,
     path: String,
     at_end: bool,
-    store: State<ClipStore>,
 ) -> Result<ClipInfo, String> {
-    let insert = decode::decode_file(Path::new(&path))?;
-    store.edit(
-        clip_id,
-        |audio| {
-            let at = if at_end { audio.frame_count() } else { 0 };
-            edit::paste_range(audio, at, at, &insert)
-        },
-        |entry| clip_info(clip_id, entry),
-    )
+    off_main(app, move |app| {
+        let insert = decode::decode_file(Path::new(&path))?;
+        app.state::<ClipStore>().edit(
+            clip_id,
+            |audio| {
+                let at = if at_end { audio.frame_count() } else { 0 };
+                edit::paste_range(audio, at, at, &insert)
+            },
+            |entry| clip_info(clip_id, entry),
+        )
+    })
+    .await
 }
 
 #[derive(Serialize)]
@@ -784,17 +805,20 @@ pub fn list_tunes(workspace: State<Workspace>) -> Vec<TuneInfo> {
 
 /// Copies files into the workspace's tunes folder. Returns the library as it
 /// now stands, so the files that did make it show up even when one did not.
-#[tauri::command(async)]
-pub fn add_tunes(paths: Vec<String>, workspace: State<Workspace>) -> AddedTunes {
-    let tunes_dir = workspace.tunes_dir();
-    let failures = paths
-        .iter()
-        .filter_map(|path| workspace::add_tune(&tunes_dir, Path::new(path)).err())
-        .collect();
-    AddedTunes {
-        tunes: workspace::list_tunes(&tunes_dir),
-        failures,
-    }
+#[tauri::command]
+pub async fn add_tunes(app: AppHandle, paths: Vec<String>) -> Result<AddedTunes, String> {
+    off_main(app, move |app| {
+        let tunes_dir = app.state::<Workspace>().tunes_dir();
+        let failures = paths
+            .iter()
+            .filter_map(|path| workspace::add_tune(&tunes_dir, Path::new(path)).err())
+            .collect();
+        Ok(AddedTunes {
+            tunes: workspace::list_tunes(&tunes_dir),
+            failures,
+        })
+    })
+    .await
 }
 
 #[derive(Serialize)]
@@ -821,12 +845,12 @@ pub fn remove_tune(
 
 /// Plays a tune from the tunes folder: resuming it if it is the one already
 /// loaded, otherwise starting it from the top.
-#[tauri::command(async)]
-pub fn preview_play(
-    name: String,
-    workspace: State<Workspace>,
-    engine: State<AudioEngine>,
-) -> Result<(), String> {
+#[tauri::command]
+pub async fn preview_play(app: AppHandle, name: String) -> Result<(), String> {
+    off_main(app, move |app| preview_play_blocking(name, &app.state(), &app.state())).await
+}
+
+fn preview_play_blocking(name: String, workspace: &Workspace, engine: &AudioEngine) -> Result<(), String> {
     engine.mixer.pause();
     if engine.mixer.preview_name().as_deref() == Some(name.as_str())
         && engine.mixer.resume_preview()
@@ -852,12 +876,16 @@ fn project_preview_key(project: &str, index: usize) -> String {
 
 /// Plays one track of a saved project in the preview player, as `preview_play`
 /// does a tune. Its preview name is `project_preview_key`.
-#[tauri::command(async)]
-pub fn preview_project_track(
+#[tauri::command]
+pub async fn preview_project_track(app: AppHandle, name: String, index: usize) -> Result<(), String> {
+    off_main(app, move |app| preview_project_track_blocking(name, index, &app.state(), &app.state())).await
+}
+
+fn preview_project_track_blocking(
     name: String,
     index: usize,
-    workspace: State<Workspace>,
-    engine: State<AudioEngine>,
+    workspace: &Workspace,
+    engine: &AudioEngine,
 ) -> Result<(), String> {
     let key = project_preview_key(&name, index);
     engine.mixer.pause();
@@ -969,16 +997,26 @@ pub struct OpenedProject {
 }
 
 /// Saves the session into the workspace as a project. Returns its folder.
-#[tauri::command(async)]
-pub fn save_project(
+#[tauri::command]
+pub async fn save_project(
+    app: AppHandle,
     name: String,
     tracks: Vec<ProjectTrackSetting>,
     patterns: Vec<SavedPattern>,
     stems: Option<Vec<StemSetting>>,
-    workspace: State<Workspace>,
-    store: State<ClipStore>,
 ) -> Result<String, String> {
-    let resolved = resolve_project_tracks(&store, tracks)?;
+    off_main(app, move |app| save_project_blocking(name, tracks, patterns, stems, &app.state(), &app.state())).await
+}
+
+fn save_project_blocking(
+    name: String,
+    tracks: Vec<ProjectTrackSetting>,
+    patterns: Vec<SavedPattern>,
+    stems: Option<Vec<StemSetting>>,
+    workspace: &Workspace,
+    store: &ClipStore,
+) -> Result<String, String> {
+    let resolved = resolve_project_tracks(store, tracks)?;
     let stems = stems
         .unwrap_or_default()
         .into_iter()
@@ -986,7 +1024,7 @@ pub fn save_project(
             Ok(StemToSave {
                 id: stem.id,
                 name: stem.name,
-                tracks: resolve_project_tracks(&store, stem.tracks)?,
+                tracks: resolve_project_tracks(store, stem.tracks)?,
             })
         })
         .collect::<Result<Vec<_>, String>>()?;
@@ -1036,12 +1074,12 @@ pub fn list_projects(workspace: State<Workspace>) -> Vec<ProjectSummary> {
 }
 
 /// Loads a project's tracks as new clips. Nothing is opened if any track fails.
-#[tauri::command(async)]
-pub fn open_project(
-    name: String,
-    workspace: State<Workspace>,
-    store: State<ClipStore>,
-) -> Result<OpenedProject, String> {
+#[tauri::command]
+pub async fn open_project(app: AppHandle, name: String) -> Result<OpenedProject, String> {
+    off_main(app, move |app| open_project_blocking(name, &app.state(), &app.state())).await
+}
+
+fn open_project_blocking(name: String, workspace: &Workspace, store: &ClipStore) -> Result<OpenedProject, String> {
     let (project, dir) = workspace::read_project(&workspace.projects_dir(), &name)?;
     let patterns = project.patterns;
 
@@ -1062,7 +1100,7 @@ pub fn open_project(
     let insert_all = |decoded: Vec<LoadedTrack>| {
         decoded
             .into_iter()
-            .map(|loaded| insert_project_track(&store, loaded))
+            .map(|loaded| insert_project_track(store, loaded))
             .collect::<Result<Vec<_>, String>>()
     };
     let tracks = insert_all(decoded)?;
@@ -1109,23 +1147,21 @@ pub fn project_contents(name: String, workspace: State<Workspace>) -> Result<Pro
 }
 
 /// Loads one track of a saved project as a new clip, staged as it was saved.
-#[tauri::command(async)]
-pub fn import_project_track(
-    name: String,
-    index: usize,
-    workspace: State<Workspace>,
-    store: State<ClipStore>,
-) -> Result<OpenedTrack, String> {
-    let (project, dir) = workspace::read_project(&workspace.projects_dir(), &name)?;
-    let track = project
-        .tracks
-        .into_iter()
-        .nth(index)
-        .ok_or_else(|| format!("{name} has no track {}", index + 1))?;
-    // One track comes as audio; the stem it was mixed from stays behind.
-    let mut opened = insert_project_track(&store, decode_project_track(&dir, track)?)?;
-    opened.stem_id = None;
-    Ok(opened)
+#[tauri::command]
+pub async fn import_project_track(app: AppHandle, name: String, index: usize) -> Result<OpenedTrack, String> {
+    off_main(app, move |app| {
+        let (project, dir) = workspace::read_project(&app.state::<Workspace>().projects_dir(), &name)?;
+        let track = project
+            .tracks
+            .into_iter()
+            .nth(index)
+            .ok_or_else(|| format!("{name} has no track {}", index + 1))?;
+        // One track comes as audio; the stem it was mixed from stays behind.
+        let mut opened = insert_project_track(&app.state(), decode_project_track(&dir, track)?)?;
+        opened.stem_id = None;
+        Ok(opened)
+    })
+    .await
 }
 
 type LoadedTrack = (ProjectTrack, decode::DecodedAudio, PathBuf, u64);
@@ -1183,8 +1219,12 @@ pub struct ImportedBeats {
 }
 
 /// Reads a beats file and renders each of its tracks from its pattern.
-#[tauri::command(async)]
-pub fn import_beats(path: String, store: State<ClipStore>) -> Result<ImportedBeats, String> {
+#[tauri::command]
+pub async fn import_beats(app: AppHandle, path: String) -> Result<ImportedBeats, String> {
+    off_main(app, move |app| import_beats_blocking(path, &app.state())).await
+}
+
+fn import_beats_blocking(path: String, store: &ClipStore) -> Result<ImportedBeats, String> {
     let file = workspace::import_beats(Path::new(&path))?;
 
     let mut tracks = Vec::with_capacity(file.tracks.len());
@@ -1232,30 +1272,37 @@ pub fn set_master(master: MasterBus, engine: State<AudioEngine>) {
 
 /// Renders a step pattern into a new clip, ready to be added as a track. Long
 /// patterns take seconds, so this stays off the UI thread.
-#[tauri::command(async)]
-pub fn render_pattern(
-    pattern: Pattern,
-    name: String,
-    store: State<ClipStore>,
-) -> Result<ClipInfo, String> {
-    let audio = pattern::render(&pattern)?;
-    let size = (audio.frame_count() * audio.channel_count() * 4) as u64;
-    let name = if name.trim().is_empty() { "Pattern".to_string() } else { name };
-    let id = store.insert(audio, name.clone(), format!("pattern://{name}"), size);
-    store.with(id, |entry| clip_info(id, entry))
+#[tauri::command]
+pub async fn render_pattern(app: AppHandle, pattern: Pattern, name: String) -> Result<ClipInfo, String> {
+    off_main(app, move |app| {
+        let audio = pattern::render(&pattern)?;
+        let size = (audio.frame_count() * audio.channel_count() * 4) as u64;
+        let name = if name.trim().is_empty() { "Pattern".to_string() } else { name };
+        insert_clip(&app.state(), audio, name.clone(), format!("pattern://{name}"), size)
+    })
+    .await
 }
 
 /// Loops a pattern on its own, outside the timeline, so it can be heard while
 /// it is edited. Calling it again swaps the loop without restarting it.
 /// Starting the loop pauses the session, so the two don't play over each other.
 #[tauri::command]
-pub fn preview_pattern(pattern: Pattern, engine: State<AudioEngine>) -> Result<(), String> {
-    let audio = pattern::render(&pattern.truncated(pattern::PREVIEW_BARS))?;
+pub async fn preview_pattern(app: AppHandle, pattern: Pattern) -> Result<(), String> {
+    off_main(app, move |app| {
+        let audio = pattern::render(&pattern.truncated(pattern::PREVIEW_BARS))?;
+        start_pattern_loop(&app.state(), audio);
+        Ok(())
+    })
+    .await
+}
+
+/// Loops `audio` as the pattern preview, pausing the session first unless a
+/// loop is already going (then it is swapped without restarting).
+fn start_pattern_loop(engine: &AudioEngine, audio: DecodedAudio) {
     if !engine.mixer.is_pattern_looping() {
         engine.mixer.pause();
     }
     engine.mixer.set_pattern_loop(Some(std::sync::Arc::new(audio)));
-    Ok(())
 }
 
 #[tauri::command]
@@ -1265,10 +1312,13 @@ pub fn stop_pattern_preview(engine: State<AudioEngine>) {
 
 /// Reads a vocal track for the beat generator: tempo, bar grid, accents, key,
 /// chords and phrasing. A long take takes a moment, so this stays off the UI thread.
-#[tauri::command(async)]
-pub fn analyze_vocal(clip_id: u64, store: State<ClipStore>) -> Result<VocalAnalysis, String> {
-    let audio = store.with(clip_id, |entry| entry.audio.clone())?;
-    analysis::analyze(&audio)
+#[tauri::command]
+pub async fn analyze_vocal(app: AppHandle, clip_id: u64) -> Result<VocalAnalysis, String> {
+    off_main(app, move |app| {
+        let audio = app.state::<ClipStore>().with(clip_id, |entry| entry.audio.clone())?;
+        analysis::analyze(&audio)
+    })
+    .await
 }
 
 /// Where in a vocal a beat preview starts, and how loud the voice is under it.
@@ -1287,25 +1337,24 @@ fn unity_gain() -> f32 {
 
 /// Loops a generated beat like `preview_pattern`, optionally with a stretch of
 /// the vocal mixed under it so the two can be heard together.
-#[tauri::command(async)]
-pub fn preview_beat_with_vocal(
+#[tauri::command]
+pub async fn preview_beat_with_vocal(
+    app: AppHandle,
     pattern: Pattern,
     vocal: Option<VocalPreview>,
-    store: State<ClipStore>,
-    engine: State<AudioEngine>,
 ) -> Result<(), String> {
-    let mut audio = pattern::render(&pattern.truncated(pattern::PREVIEW_BARS))?;
-    if let Some(vocal) = vocal {
-        let source = store.with(vocal.clip_id, |entry| entry.audio.clone())?;
-        // A start before zero is a pickup: the beat's first bar begins before the voice.
-        let start = if vocal.start_secs.is_finite() { vocal.start_secs } else { 0.0 };
-        analysis::mix_vocal(&mut audio, &source, start, vocal.gain.clamp(0.0, 2.0));
-    }
-    if !engine.mixer.is_pattern_looping() {
-        engine.mixer.pause();
-    }
-    engine.mixer.set_pattern_loop(Some(std::sync::Arc::new(audio)));
-    Ok(())
+    off_main(app, move |app| {
+        let mut audio = pattern::render(&pattern.truncated(pattern::PREVIEW_BARS))?;
+        if let Some(vocal) = vocal {
+            let source = app.state::<ClipStore>().with(vocal.clip_id, |entry| entry.audio.clone())?;
+            // A start before zero is a pickup: the beat's first bar begins before the voice.
+            let start = if vocal.start_secs.is_finite() { vocal.start_secs } else { 0.0 };
+            analysis::mix_vocal(&mut audio, &source, start, vocal.gain.clamp(0.0, 2.0));
+        }
+        start_pattern_loop(&app.state(), audio);
+        Ok(())
+    })
+    .await
 }
 
 /// A track cannot start before the session does.

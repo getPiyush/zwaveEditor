@@ -22,6 +22,10 @@ use decode::DecodedAudio;
 /// the clip, so this is deliberately bounded.
 const MAX_HISTORY: usize = 12;
 
+/// How many times an edit is rerun when the clip changes under it before it
+/// gives up. Only a clip being edited from several places at once gets near it.
+const MAX_EDIT_ATTEMPTS: usize = 8;
+
 /// One open clip: its current audio, where it came from, and its undo stack.
 pub struct ClipEntry {
     pub audio: Arc<DecodedAudio>,
@@ -101,27 +105,40 @@ impl ClipStore {
 
     /// Replaces a clip's audio with the result of `f`, keeping the old version
     /// for undo. The clip is left untouched if `f` fails.
+    ///
+    /// `f` runs without the store lock held, so a long edit on one clip never
+    /// stalls peaks, mixing or imports on the others. If the clip changed while
+    /// `f` ran (another edit or an undo landed first), the result is thrown
+    /// away and `f` runs again on the new audio, as if the edits had queued.
     pub fn edit<T>(
         &self,
         id: u64,
-        f: impl FnOnce(&DecodedAudio) -> Result<DecodedAudio, String>,
+        f: impl Fn(&DecodedAudio) -> Result<DecodedAudio, String>,
         then: impl FnOnce(&ClipEntry) -> T,
     ) -> Result<T, String> {
-        let mut clips = self.clips.lock().unwrap();
-        let entry = clips
-            .get_mut(&id)
-            .ok_or_else(|| format!("clip {id} is not open"))?;
+        for _ in 0..MAX_EDIT_ATTEMPTS {
+            let (audio, version) = self.with(id, |entry| (Arc::clone(&entry.audio), entry.version))?;
 
-        let edited = f(&entry.audio)?;
+            let edited = f(&audio)?;
 
-        entry.history.push(Arc::clone(&entry.audio));
-        if entry.history.len() > MAX_HISTORY {
-            entry.history.remove(0);
+            let mut clips = self.clips.lock().unwrap();
+            let entry = clips
+                .get_mut(&id)
+                .ok_or_else(|| format!("clip {id} was closed during the edit"))?;
+            if entry.version != version {
+                continue;
+            }
+
+            entry.history.push(audio);
+            if entry.history.len() > MAX_HISTORY {
+                entry.history.remove(0);
+            }
+            entry.audio = Arc::new(edited);
+            entry.version += 1;
+
+            return Ok(then(entry));
         }
-        entry.audio = Arc::new(edited);
-        entry.version += 1;
-
-        Ok(then(entry))
+        Err("the track kept changing during the edit; try again".to_string())
     }
 
     pub fn undo<T>(&self, id: u64, then: impl FnOnce(&ClipEntry) -> T) -> Result<T, String> {
@@ -138,5 +155,75 @@ impl ClipStore {
         entry.version += 1;
 
         Ok(then(entry))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::sync::atomic::AtomicUsize;
+
+    fn store_with_clip(frames: usize) -> (ClipStore, u64) {
+        let store = ClipStore::default();
+        let id = store.insert(edit::silence(frames, 48_000, 1), "a".into(), "a".into(), 0);
+        (store, id)
+    }
+
+    #[test]
+    fn edit_commits_and_keeps_history() {
+        let (store, id) = store_with_clip(10);
+        let (version, can_undo) = store
+            .edit(id, |_| Ok(edit::silence(5, 48_000, 1)), |e| (e.version, e.can_undo()))
+            .unwrap();
+        assert_eq!((version, can_undo), (1, true));
+        assert_eq!(store.audio(id).unwrap().frame_count(), 5);
+    }
+
+    #[test]
+    fn edit_runs_without_the_store_lock() {
+        let (store, id) = store_with_clip(10);
+        let other = store.insert(edit::silence(3, 48_000, 1), "b".into(), "b".into(), 0);
+        // Reading another clip from inside the edit would deadlock if the lock were held.
+        store
+            .edit(id, |audio| {
+                assert_eq!(store.audio(other).unwrap().frame_count(), 3);
+                Ok(edit::silence(audio.frame_count(), 48_000, 1))
+            }, |_| ())
+            .unwrap();
+    }
+
+    #[test]
+    fn edit_reruns_when_the_clip_changes_under_it() {
+        let (store, id) = store_with_clip(10);
+        store.edit(id, |_| Ok(edit::silence(7, 48_000, 1)), |_| ()).unwrap();
+
+        let runs = AtomicUsize::new(0);
+        let frames = store
+            .edit(
+                id,
+                |audio| {
+                    if runs.fetch_add(1, Ordering::SeqCst) == 0 {
+                        // An undo lands while the first run is working.
+                        store.undo(id, |_| ()).unwrap();
+                    }
+                    Ok(edit::silence(audio.frame_count() + 1, 48_000, 1))
+                },
+                |e| e.audio.frame_count(),
+            )
+            .unwrap();
+
+        assert_eq!(runs.load(Ordering::SeqCst), 2);
+        // The rerun saw the undone 10-frame clip, not the stale 7-frame one.
+        assert_eq!(frames, 11);
+    }
+
+    #[test]
+    fn edit_fails_when_the_clip_is_closed_meanwhile() {
+        let (store, id) = store_with_clip(10);
+        let result = store.edit(id, |audio| {
+            store.remove(id);
+            Ok(edit::silence(audio.frame_count(), 48_000, 1))
+        }, |_| ());
+        assert!(result.is_err());
     }
 }
