@@ -68,7 +68,8 @@ order to work in.
   - [ ] CSP is off (`"csp": null`); set a strict one.
   - [ ] No frontend tests or CI: Vitest for `beat.ts`, `beatGen.ts`, `stem.ts`,
     `waveform.ts`; a GitHub Action running `cargo test` and `tsc`.
-    (Vitest is set up, `npm test`; only `history.test.ts` so far.)
+    (Vitest is set up, `npm test`; the four helpers are covered, plus the
+    stores' history, jobs, toasts and commands. CI was skipped by choice.)
   - [ ] Playback drops channels beyond stereo and resamples linearly; use
     `rubato` for export.
 
