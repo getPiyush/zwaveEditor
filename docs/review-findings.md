@@ -80,8 +80,10 @@ order to work in.
     unchanged audio is not rewritten. Paused inside a stem.
   - [x] Shortcuts: ⌘S, ⌘⇧S, ⌘O, ⌘E, ⌘A, ⌘⇧Z (and Ctrl+Y off the Mac).
   - [ ] Recent projects on the empty screen.
-- [ ] **U2. Native menu bar** (File, Edit, View, Transport with shortcuts); keep
-  the hamburger for mobile.
+- [x] **U2. Native menu bar** (File, Edit, View, Transport with shortcuts); keep
+  the hamburger for mobile. (`src-tauri/src/menu.rs`, `src/state/nativeMenu.ts`;
+  menu and shortcuts share `src/state/commands.ts`. The hamburger stays on
+  desktop too for now.)
 - [ ] **U3. Progress and cancel** for import, export, voice enhancement, stem
   mixdown and beat generation (needs A1).
 - [ ] **U4. Less clutter around editing**

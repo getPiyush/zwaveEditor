@@ -1,4 +1,5 @@
 import { invoke } from "@tauri-apps/api/core";
+import { listen } from "@tauri-apps/api/event";
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import { open, save } from "@tauri-apps/plugin-dialog";
 
@@ -625,4 +626,38 @@ export function analyzeVocal(clipId: number): Promise<VocalAnalysis> {
  */
 export function previewBeatWithVocal(pattern: Pattern, vocal: VocalPreview | null): Promise<void> {
   return invoke("preview_beat_with_vocal", { pattern, vocal });
+}
+
+/** How one item of the native menu should look right now. */
+export interface MenuItemState {
+  id: string;
+  enabled: boolean;
+  /** A new label, as when Undo names its step. */
+  text?: string;
+}
+
+export function updateMenu(items: MenuItemState[]): Promise<void> {
+  return invoke("update_menu", { items });
+}
+
+/**
+ * Calls `onChoose` with the id of each native menu item chosen. Returns a
+ * function that stops listening. Outside Tauri there is no menu.
+ */
+export function onMenuCommand(onChoose: (id: string) => void): () => void {
+  if (!isRunningInTauri()) return () => {};
+  let stopped = false;
+  let unlisten: (() => void) | undefined;
+  listen<string>("menu", (event) => onChoose(event.payload))
+    .then((fn) => {
+      if (stopped) fn();
+      else unlisten = fn;
+    })
+    .catch(() => {
+      /* No event bridge. */
+    });
+  return () => {
+    stopped = true;
+    unlisten?.();
+  };
 }

@@ -7,6 +7,7 @@ import { useAutosave } from "../lib/useAutosave";
 import { syncMasterBus } from "./beat";
 import { useDialogs } from "./dialogs";
 import { pruneEditing } from "./editing";
+import { connectNativeMenu } from "./nativeMenu";
 import { collectClips } from "./history";
 import { checkForRecovery, guardWindowClose, loadWorkspace } from "./project";
 import {
@@ -49,6 +50,7 @@ function useAppSetup() {
       guardWindowClose(),
       listenForFileDrops(),
       showErrorsAsToasts(),
+      connectNativeMenu(),
     ];
     return () => cleanups.forEach((cleanup) => cleanup());
   }, []);

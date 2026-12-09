@@ -130,6 +130,10 @@ export function latestStep(): Entry | undefined {
   return last(get().undo);
 }
 
+/** What Undo and Redo would do now, by label; null if nothing. */
+export const undoLabelNow = () => labelOf(last(get().undo));
+export const redoLabelNow = () => labelOf(last(get().redo));
+
 /** Records `steps` edits Rust just made to a clip's audio. */
 export function recordAudio(label: string, clipId: number, steps: number) {
   if (steps > 0) push({ kind: "clip", label, step: { kind: "audio", clipId, steps } });

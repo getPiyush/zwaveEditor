@@ -1,23 +1,8 @@
 import { useEffect } from "react";
 
-import { hide, recoveryPromptOpen, show, useDialogs } from "./dialogs";
-import {
-  applyEdit,
-  arrowSelect,
-  canPaste,
-  copy,
-  paste,
-  redo,
-  selectAll,
-  setSelection,
-  undo,
-  useEditing,
-} from "./editing";
-import { togglePlay } from "./playback";
-import { openProjectDialog, quickSave, saveAs } from "./project";
-import { sessionDuration, useSession } from "./session";
-import { seek, useTransport } from "./transport";
-import { fitAll, zoomBy } from "./view";
+import { blockedByPrompt, runCommand, type CommandId } from "./commands";
+import { hide, useDialogs } from "./dialogs";
+import { arrowSelect } from "./editing";
 
 export const IS_MAC = typeof navigator !== "undefined" && /Mac|iPhone|iPad/.test(navigator.userAgent);
 
@@ -35,90 +20,47 @@ interface Shortcut {
   shift?: boolean;
   /** What it does, for a shortcut sheet. */
   description: string;
-  /** Does the work. Returning false means it didn't apply, so the key is left alone. */
-  run: (event: KeyboardEvent) => boolean | void;
+  /** The command it runs (see `COMMANDS`), or its own handler when it needs the key. */
+  command: CommandId | ((event: KeyboardEvent) => boolean | void);
 }
-
-const hasSelection = () => useEditing.getState().selection !== null;
-
-/** Runs `action` only if `applies()`; otherwise the key is left alone. */
-const when =
-  (applies: () => boolean, action: () => unknown) =>
-  (): boolean => {
-    if (!applies()) return false;
-    void action();
-    return true;
-  };
 
 /** Every keyboard shortcut in the session, in the order they are matched. */
 export const SHORTCUTS: Shortcut[] = [
-  { keys: ["z"], mod: true, shift: false, description: "Undo", run: () => void undo() },
-  { keys: ["z"], mod: true, shift: true, description: "Redo", run: () => void redo() },
+  { keys: ["z"], mod: true, shift: false, description: "Undo", command: "undo" },
+  { keys: ["z"], mod: true, shift: true, description: "Redo", command: "redo" },
   // Windows and Linux habit; on a Mac ⌘Y is left alone.
-  ...(IS_MAC ? [] : [{ keys: ["y"], mod: true, description: "Redo", run: () => void redo() }]),
-  { keys: ["c"], mod: true, description: "Copy the selection", run: when(hasSelection, () => copy(false)) },
-  { keys: ["x"], mod: true, description: "Cut the selection", run: when(hasSelection, () => copy(true)) },
-  {
-    keys: ["v"],
-    mod: true,
-    description: "Paste over the selection, or at the playhead",
-    run: when(() => canPaste(), paste),
-  },
-  { keys: ["r"], mod: true, description: "Repeat the selection…", run: when(hasSelection, () => show("repeat")) },
-  { keys: ["s"], mod: true, shift: true, description: "Save as…", run: saveAs },
-  { keys: ["s"], mod: true, shift: false, description: "Save", run: () => void quickSave() },
-  { keys: ["o"], mod: true, description: "Open a project…", run: openProjectDialog },
-  { keys: ["a"], mod: true, description: "Select the whole track", run: selectAll },
-  {
-    keys: ["e"],
-    mod: true,
-    description: "Export…",
-    run: () => {
-      if (useSession.getState().tracks.some((track) => track.inMaster)) show("export");
-    },
-  },
-  { keys: [" "], description: "Play or pause", run: togglePlay },
-  { keys: ["Backspace", "Delete"], description: "Delete the selection", run: () => void applyEdit("delete") },
-  { keys: ["Escape"], description: "Clear the selection", run: () => setSelection(null) },
-  { keys: ["+", "="], description: "Zoom in", run: () => zoomBy(0.5) },
-  { keys: ["-", "_"], description: "Zoom out", run: () => zoomBy(2) },
-  { keys: ["0"], description: "Fit the whole session", run: fitAll },
+  ...(IS_MAC ? [] : [{ keys: ["y"], mod: true, description: "Redo", command: "redo" as const }]),
+  { keys: ["c"], mod: true, description: "Copy the selection", command: "copy" },
+  { keys: ["x"], mod: true, description: "Cut the selection", command: "cut" },
+  { keys: ["v"], mod: true, description: "Paste over the selection, or at the playhead", command: "paste" },
+  { keys: ["r"], mod: true, description: "Repeat the selection…", command: "repeat" },
+  { keys: ["s"], mod: true, shift: true, description: "Save as…", command: "save-as" },
+  { keys: ["s"], mod: true, shift: false, description: "Save", command: "save" },
+  { keys: ["o"], mod: true, description: "Open a project…", command: "open" },
+  { keys: ["a"], mod: true, description: "Select the whole track", command: "select-track" },
+  { keys: ["e"], mod: true, description: "Export…", command: "export" },
+  { keys: [" "], description: "Play or pause", command: "play" },
+  { keys: ["Backspace", "Delete"], description: "Delete the selection", command: "delete" },
+  { keys: ["Escape"], description: "Clear the selection", command: "clear-selection" },
+  { keys: ["+", "="], description: "Zoom in", command: "zoom-in" },
+  { keys: ["-", "_"], description: "Zoom out", command: "zoom-out" },
+  { keys: ["0"], description: "Fit the whole session", command: "fit" },
   {
     keys: ["ArrowLeft", "ArrowRight"],
     description: "Select from the playhead (Shift for bigger steps)",
-    run: (event) => arrowSelect(event.key === "ArrowLeft" ? -1 : 1, event.shiftKey),
+    command: (event) => arrowSelect(event.key === "ArrowLeft" ? -1 : 1, event.shiftKey),
   },
-  { keys: ["Home"], description: "Go to the start", run: () => seek(0) },
-  {
-    keys: ["End"],
-    description: "Go to the end",
-    run: () => seek(sessionDuration(useSession.getState().tracks)),
-  },
-  {
-    keys: ["r", "R"],
-    description: "Record…",
-    run: () => {
-      const { ready, playing } = useTransport.getState().state;
-      if (ready && !playing) show("recording");
-    },
-  },
+  { keys: ["Home"], description: "Go to the start", command: "go-start" },
+  { keys: ["End"], description: "Go to the end", command: "go-end" },
+  { keys: ["r", "R"], description: "Record…", command: "record" },
 ];
 
-/**
- * While a question is open, nothing else should touch the session. Returns
- * true when the key was dealt with (or swallowed) here.
- */
-function handledByPrompt(event: KeyboardEvent): boolean {
-  if (recoveryPromptOpen()) return true;
-  if (useDialogs.getState().closePrompt) {
-    if (event.key === "Escape") hide("closePrompt");
-    return true;
-  }
-  return false;
-}
-
 function onKeyDown(event: KeyboardEvent) {
-  if (handledByPrompt(event)) return;
+  if (blockedByPrompt()) {
+    // The close prompt can still be dismissed from the keyboard.
+    if (event.key === "Escape" && useDialogs.getState().closePrompt) hide("closePrompt");
+    return;
+  }
   if (event.target instanceof HTMLInputElement || event.target instanceof HTMLSelectElement) return;
 
   const mod = event.metaKey || event.ctrlKey;
@@ -129,7 +71,10 @@ function onKeyDown(event: KeyboardEvent) {
       (s.shift === undefined || s.shift === event.shiftKey) &&
       s.keys.includes(key),
   );
-  if (!shortcut || shortcut.run(event) === false) return;
+  if (!shortcut) return;
+  const result =
+    typeof shortcut.command === "function" ? shortcut.command(event) : runCommand(shortcut.command, "keys");
+  if (result === false) return;
   event.preventDefault();
 }
 
