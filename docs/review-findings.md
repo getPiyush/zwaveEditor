@@ -43,7 +43,7 @@ order to work in.
     `src/state/shortcuts.ts`; `SessionScreen` is layout only, split into
     `src/components/session/`; `App` mounts `AppServices`, the screen and the
     beat overlays. Child components keep their props for now.
-- [ ] **A5. Undo is per clip and covers only audio edits.**
+- [x] **A5. Undo is per clip and covers only audio edits.**
   - 12 full copies per clip (a 10-minute stereo clip can reach ~2.7 GB).
   - Gain, offset, mute, order, effects, stems and track removal can't be undone.
   - ⌘Z undoes only the last-edited track; no redo.
@@ -55,9 +55,10 @@ order to work in.
     "Edit stem" step. Rust clips gained redo. Clips close only once neither
     the session nor the history refers to them. The per-track undo button is
     gone in favour of header and menu Undo/Redo. Tests: `history.test.ts`.
-  - Still open (step 3): Rust keeps 12 whole copies per clip; store only the
-    changed range, or spill to disk. Past 12 edits on one clip, older session
-    steps for it can't be undone (the stack is cleared with a message).
+  - Step 3 done: `src-tauri/src/audio/history.rs`. Each Rust undo step keeps
+    only what the edit changed, found by comparing versions from both ends, so
+    every edit benefits. Up to 100 steps per clip within 200 MB; undo and redo
+    rebuild outside the store lock.
 - [ ] **A6. The Rust/TypeScript boundary is copied by hand.**
   - Generate bindings with tauri-specta or ts-rs.
   - Typed error enum (`thiserror` + `Serialize`) instead of `String`.
