@@ -403,13 +403,15 @@ button:disabled {
 }
 
 /* Zoom out / in / fit, beside play and stop in the session header. */
-.session__zoom {
+.session__zoom,
+.session__history {
   display: flex;
   flex-shrink: 0;
   gap: 4px;
 }
 
-.session__zoom button {
+.session__zoom button,
+.session__history button {
   min-width: 28px;
   height: 28px;
   padding: 0 8px;

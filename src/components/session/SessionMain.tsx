@@ -1,6 +1,6 @@
 import { openBeatGenerator, openNewPattern, openPatternFor, useBeatSettings } from "../../state/beat";
 import { setRemovingClipId, show, useDialogs } from "../../state/dialogs";
-import { resetArrowSelect, setActiveClipId, setSelection, undo, useEditing } from "../../state/editing";
+import { resetArrowSelect, setActiveClipId, setSelection, useEditing } from "../../state/editing";
 import {
   browseForFiles,
   changeTrack,
@@ -17,7 +17,6 @@ import { SessionMinimap } from "../SessionMinimap";
 import { Timeline } from "../Timeline";
 
 // Stable handlers, so the timeline's props only change when its data does.
-const undoTrack = (clipId: number) => void undo(clipId);
 const openStemTrack = (clipId: number) => void openStem(clipId);
 const browse = () => void browseForFiles();
 const record = () => show("recording");
@@ -70,7 +69,6 @@ export function SessionMain() {
           onTrackChange={changeTrack}
           onTrackRemove={setRemovingClipId}
           removingClipId={removingClipId}
-          onTrackUndo={undoTrack}
           onTrackRename={renameTrack}
           onHoverTimeChange={setHoverTime}
           selection={selection}

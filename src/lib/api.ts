@@ -169,6 +169,11 @@ export function undoEdit(clipId: number): Promise<ClipInfo> {
   return invoke<ClipInfo>("undo_edit", { clipId });
 }
 
+/** Puts back the version of a clip the last undo took away. */
+export function redoEdit(clipId: number): Promise<ClipInfo> {
+  return invoke<ClipInfo>("redo_edit", { clipId });
+}
+
 /** Asks where to save a single file. Returns null if the user cancelled. */
 export async function pickSavePath(
   defaultName: string,

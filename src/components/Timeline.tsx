@@ -73,7 +73,6 @@ interface Props {
   onTrackRemove: (clipId: number) => void;
   /** The track waiting on the delete confirmation, shown highlighted. */
   removingClipId: number | null;
-  onTrackUndo: (clipId: number) => void;
   onTrackRename: (clipId: number, name: string) => void;
   onHoverTimeChange: (seconds: number | null) => void;
   selection: Selection | null;
@@ -107,7 +106,6 @@ export function Timeline({
   onTrackChange,
   onTrackRemove,
   removingClipId,
-  onTrackUndo,
   onTrackRename,
   onHoverTimeChange,
   selection,
@@ -448,7 +446,6 @@ export function Timeline({
                 dragHandle={reorder.handleProps(index)}
                 onChange={(changes) => onTrackChange(track.clip.id, changes)}
                 onRemove={() => onTrackRemove(track.clip.id)}
-                onUndo={() => onTrackUndo(track.clip.id)}
                 onRename={(name) => onTrackRename(track.clip.id, name)}
                 bpm={beat?.bpm}
                 onEditPattern={

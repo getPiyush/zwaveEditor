@@ -15,7 +15,6 @@ interface Props {
   dragHandle: HTMLAttributes<HTMLElement>;
   onChange: (changes: Partial<Track>) => void;
   onRemove: () => void;
-  onUndo: () => void;
   onRename: (name: string) => void;
   /** Beat mode, for tracks made in the pattern editor. */
   onEditPattern?: () => void;
@@ -35,7 +34,6 @@ export function TrackHeader({
   dragHandle,
   onChange,
   onRemove,
-  onUndo,
   onRename,
   onEditPattern,
   onGenerateBeat,
@@ -222,16 +220,6 @@ export function TrackHeader({
             ⧉
           </button>
         )}
-        <button
-          type="button"
-          className="track__icon"
-          onClick={onUndo}
-          disabled={!clip.canUndo}
-          title="Undo the last edit on this track"
-          aria-label={`Undo the last edit on ${clip.name}`}
-        >
-          ↶
-        </button>
         <button
           type="button"
           className="track__icon track__remove"

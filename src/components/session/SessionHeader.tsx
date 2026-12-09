@@ -2,6 +2,8 @@ import { formatTime } from "../../lib/format";
 import { isRunningInTauri } from "../../lib/tauri";
 import { changeBeat, changeMode, openNewPattern, openSavedPattern, useBeat, useBeatSettings } from "../../state/beat";
 import { setProjectDialog, show, toggle, useDialogs } from "../../state/dialogs";
+import { redo, undo } from "../../state/editing";
+import { useRedoLabel, useUndoLabel } from "../../state/history";
 import { togglePlay, stopPlayback } from "../../state/playback";
 import { quickSave } from "../../state/project";
 import { useCanSave, useDuration, useInsideStem, useSession } from "../../state/session";
@@ -30,6 +32,8 @@ export function SessionHeader() {
   const transportPanel = useDialogs((s) => s.transportPanel);
   const zoomPanel = useDialogs((s) => s.zoomPanel);
   const tunes = useDialogs((s) => s.tunes);
+  const undoLabel = useUndoLabel();
+  const redoLabel = useRedoLabel();
 
   return (
     <header className={`session__header${beat ? " session__header--beat" : ""}`}>
@@ -88,6 +92,20 @@ export function SessionHeader() {
           ],
           [
             {
+              label: undoLabel ? `Undo ${undoLabel}` : "Undo",
+              shortcut: shortcutLabel("Z"),
+              onSelect: () => void undo(),
+              disabled: !undoLabel,
+            },
+            {
+              label: redoLabel ? `Redo ${redoLabel}` : "Redo",
+              shortcut: shortcutLabel("Z", true),
+              onSelect: () => void redo(),
+              disabled: !redoLabel,
+            },
+          ],
+          [
+            {
               label: "Record & transport",
               onSelect: () => toggle("transportPanel"),
               checked: transportPanel,
@@ -136,6 +154,27 @@ export function SessionHeader() {
           aria-label="Stop"
         >
           <StopIcon />
+        </button>
+      </div>
+      <span className="session__divider" aria-hidden="true" />
+      <div className="session__history" role="group" aria-label="Undo and redo">
+        <button
+          type="button"
+          onClick={() => void undo()}
+          disabled={!undoLabel}
+          title={undoLabel ? `Undo ${undoLabel} (${shortcutLabel("Z")})` : "Nothing to undo"}
+          aria-label={undoLabel ? `Undo ${undoLabel}` : "Undo"}
+        >
+          ↶
+        </button>
+        <button
+          type="button"
+          onClick={() => void redo()}
+          disabled={!redoLabel}
+          title={redoLabel ? `Redo ${redoLabel} (${shortcutLabel("Z", true)})` : "Nothing to redo"}
+          aria-label={redoLabel ? `Redo ${redoLabel}` : "Redo"}
+        >
+          ↷
         </button>
       </div>
       <span className="session__divider" aria-hidden="true" />

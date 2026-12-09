@@ -35,11 +35,17 @@ pub struct ClipEntry {
     /// Bumped on every edit, so the UI knows its cached peaks are stale.
     pub version: u32,
     history: Vec<Arc<DecodedAudio>>,
+    /// Versions undone, most recent last, ready to redo. A new edit clears it.
+    redo: Vec<Arc<DecodedAudio>>,
 }
 
 impl ClipEntry {
     pub fn can_undo(&self) -> bool {
         !self.history.is_empty()
+    }
+
+    pub fn can_redo(&self) -> bool {
+        !self.redo.is_empty()
     }
 }
 
@@ -71,6 +77,7 @@ impl ClipStore {
                 file_size_bytes: size,
                 version: 0,
                 history: Vec::new(),
+                redo: Vec::new(),
             },
         );
         id
@@ -135,6 +142,8 @@ impl ClipStore {
             }
             entry.audio = Arc::new(edited);
             entry.version += 1;
+            // A new edit starts a new branch; what was undone can't come back.
+            entry.redo.clear();
 
             return Ok(then(entry));
         }
@@ -151,7 +160,29 @@ impl ClipStore {
             .history
             .pop()
             .ok_or_else(|| "there is nothing to undo".to_string())?;
-        entry.audio = previous;
+        let undone = std::mem::replace(&mut entry.audio, previous);
+        entry.redo.push(undone);
+        entry.version += 1;
+
+        Ok(then(entry))
+    }
+
+    /// Puts back the version the last undo took away.
+    pub fn redo<T>(&self, id: u64, then: impl FnOnce(&ClipEntry) -> T) -> Result<T, String> {
+        let mut clips = self.clips.lock().unwrap();
+        let entry = clips
+            .get_mut(&id)
+            .ok_or_else(|| format!("clip {id} is not open"))?;
+
+        let next = entry
+            .redo
+            .pop()
+            .ok_or_else(|| "there is nothing to redo".to_string())?;
+        let current = std::mem::replace(&mut entry.audio, next);
+        entry.history.push(current);
+        if entry.history.len() > MAX_HISTORY {
+            entry.history.remove(0);
+        }
         entry.version += 1;
 
         Ok(then(entry))
@@ -215,6 +246,30 @@ mod tests {
         assert_eq!(runs.load(Ordering::SeqCst), 2);
         // The rerun saw the undone 10-frame clip, not the stale 7-frame one.
         assert_eq!(frames, 11);
+    }
+
+    #[test]
+    fn undo_then_redo_restores_the_edit_and_a_new_edit_clears_redo() {
+        let (store, id) = store_with_clip(10);
+        store.edit(id, |_| Ok(edit::silence(5, 48_000, 1)), |_| ()).unwrap();
+        store.edit(id, |_| Ok(edit::silence(3, 48_000, 1)), |_| ()).unwrap();
+
+        store.undo(id, |_| ()).unwrap();
+        store.undo(id, |_| ()).unwrap();
+        assert_eq!(store.audio(id).unwrap().frame_count(), 10);
+        assert!(store.with(id, |e| e.can_redo()).unwrap());
+
+        store.redo(id, |_| ()).unwrap();
+        assert_eq!(store.audio(id).unwrap().frame_count(), 5);
+        store.redo(id, |_| ()).unwrap();
+        assert_eq!(store.audio(id).unwrap().frame_count(), 3);
+        assert!(store.redo(id, |_| ()).is_err(), "nothing left to redo");
+
+        store.undo(id, |_| ()).unwrap();
+        store.edit(id, |_| Ok(edit::silence(7, 48_000, 1)), |_| ()).unwrap();
+        assert!(!store.with(id, |e| e.can_redo()).unwrap(), "an edit drops the undone branch");
+        store.undo(id, |_| ()).unwrap();
+        assert_eq!(store.audio(id).unwrap().frame_count(), 5);
     }
 
     #[test]

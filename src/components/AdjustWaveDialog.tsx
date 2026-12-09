@@ -17,7 +17,8 @@ import type { ClipInfo } from "../types";
 
 interface Props {
   selection: Selection;
-  onClipUpdated: (clipInfo: ClipInfo) => void;
+  /** A clip came back edited; `label` names the edit for undo. */
+  onClipUpdated: (clipInfo: ClipInfo, label: string) => void;
   onClose: () => void;
 }
 
@@ -36,7 +37,7 @@ export function AdjustWaveDialog({ selection, onClipUpdated, onClose }: Props) {
       const updated = await adjustVolume(selection.clipId, selection.start, selection.end, volume);
       setVolume(1);
       setProcessing(false);
-      onClipUpdated(updated);
+      onClipUpdated(updated, "Adjust volume");
     } catch (err) {
       setError(err instanceof Error ? err.message : String(err));
       setProcessing(false);
@@ -49,7 +50,7 @@ export function AdjustWaveDialog({ selection, onClipUpdated, onClose }: Props) {
       setProcessing(true);
       const updated = await fadeIn(selection.clipId, selection.start, selection.end);
       setProcessing(false);
-      onClipUpdated(updated);
+      onClipUpdated(updated, "Fade in");
     } catch (err) {
       setError(err instanceof Error ? err.message : String(err));
       setProcessing(false);
@@ -62,7 +63,7 @@ export function AdjustWaveDialog({ selection, onClipUpdated, onClose }: Props) {
       setProcessing(true);
       const updated = await fadeOut(selection.clipId, selection.start, selection.end);
       setProcessing(false);
-      onClipUpdated(updated);
+      onClipUpdated(updated, "Fade out");
     } catch (err) {
       setError(err instanceof Error ? err.message : String(err));
       setProcessing(false);
@@ -76,7 +77,7 @@ export function AdjustWaveDialog({ selection, onClipUpdated, onClose }: Props) {
       const updated = await adjustPitch(selection.clipId, selection.start, selection.end, pitch);
       setPitch(1);
       setProcessing(false);
-      onClipUpdated(updated);
+      onClipUpdated(updated, "Change pitch");
     } catch (err) {
       setError(err instanceof Error ? err.message : String(err));
       setProcessing(false);
@@ -90,7 +91,7 @@ export function AdjustWaveDialog({ selection, onClipUpdated, onClose }: Props) {
       const updated = await adjustTime(selection.clipId, selection.start, selection.end, time);
       setTime(1);
       setProcessing(false);
-      onClipUpdated(updated);
+      onClipUpdated(updated, "Change speed");
     } catch (err) {
       setError(err instanceof Error ? err.message : String(err));
       setProcessing(false);
@@ -103,7 +104,7 @@ export function AdjustWaveDialog({ selection, onClipUpdated, onClose }: Props) {
       setProcessing(true);
       const updated = await enhanceVoice(selection.clipId, selection.start, selection.end, chain);
       setProcessing(false);
-      onClipUpdated(updated);
+      onClipUpdated(updated, "Enhance voice");
     } catch (err) {
       setError(err instanceof Error ? err.message : String(err));
       setProcessing(false);
@@ -116,7 +117,7 @@ export function AdjustWaveDialog({ selection, onClipUpdated, onClose }: Props) {
       setProcessing(true);
       const updated = await reverseRange(selection.clipId, selection.start, selection.end);
       setProcessing(false);
-      onClipUpdated(updated);
+      onClipUpdated(updated, "Reverse");
     } catch (err) {
       setError(err instanceof Error ? err.message : String(err));
       setProcessing(false);
@@ -129,7 +130,7 @@ export function AdjustWaveDialog({ selection, onClipUpdated, onClose }: Props) {
       setProcessing(true);
       const updated = await invertRange(selection.clipId, selection.start, selection.end);
       setProcessing(false);
-      onClipUpdated(updated);
+      onClipUpdated(updated, "Invert");
     } catch (err) {
       setError(err instanceof Error ? err.message : String(err));
       setProcessing(false);

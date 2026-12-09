@@ -49,6 +49,15 @@ order to work in.
   - ⌘Z undoes only the last-edited track; no redo.
   - Fix: session-wide command stack in the frontend (audio edits as clip-version
     references, plus mix changes), redo, and range-only or on-disk history in Rust.
+  - Step 2 done: `src/state/history.ts`. One undo/redo stack for the session
+    (audio edits, renames, every track, pattern and stem change); slider drags
+    merge; inside a stem undo is the stem's, and leaving folds it into one
+    "Edit stem" step. Rust clips gained redo. Clips close only once neither
+    the session nor the history refers to them. The per-track undo button is
+    gone in favour of header and menu Undo/Redo. Tests: `history.test.ts`.
+  - Still open (step 3): Rust keeps 12 whole copies per clip; store only the
+    changed range, or spill to disk. Past 12 edits on one clip, older session
+    steps for it can't be undone (the stack is cleared with a message).
 - [ ] **A6. The Rust/TypeScript boundary is copied by hand.**
   - Generate bindings with tauri-specta or ts-rs.
   - Typed error enum (`thiserror` + `Serialize`) instead of `String`.
@@ -58,6 +67,7 @@ order to work in.
   - [ ] CSP is off (`"csp": null`); set a strict one.
   - [ ] No frontend tests or CI: Vitest for `beat.ts`, `beatGen.ts`, `stem.ts`,
     `waveform.ts`; a GitHub Action running `cargo test` and `tsc`.
+    (Vitest is set up, `npm test`; only `history.test.ts` so far.)
   - [ ] Playback drops channels beyond stereo and resamples linearly; use
     `rubato` for export.
 
@@ -67,7 +77,7 @@ order to work in.
   - [x] Autosave to a recovery folder every N seconds; offer restore on launch.
     Every 15 s while there is unsaved work, to `<workspace>/.recovery/session`;
     unchanged audio is not rewritten. Paused inside a stem.
-  - [x] Shortcuts: ⌘S, ⌘⇧S, ⌘O, ⌘E, ⌘A. (⌘⇧Z waits on A5's redo.)
+  - [x] Shortcuts: ⌘S, ⌘⇧S, ⌘O, ⌘E, ⌘A, ⌘⇧Z (and Ctrl+Y off the Mac).
   - [ ] Recent projects on the empty screen.
 - [ ] **U2. Native menu bar** (File, Edit, View, Transport with shortcuts); keep
   the hamburger for mobile.

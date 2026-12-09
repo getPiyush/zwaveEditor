@@ -22,7 +22,6 @@ import {
   transportPause,
   transportSeek,
   transportState,
-  undoEdit,
 } from "../lib/api";
 import { floorToBar, newPatternId, samePattern } from "../lib/beat";
 import { mixKey, newStemId, stemFamily, stemsUsedBy } from "../lib/stem";
@@ -41,6 +40,15 @@ import type {
   Track,
 } from "../types";
 import { offerAsVocal, useBeat, changeBeat, type PatternEditor } from "./beat";
+import {
+  clearHistory,
+  enterStem,
+  leaveStems as leaveStemsInHistory,
+  recordAudio,
+  recordRename,
+  recordSession,
+  shapeOf,
+} from "./history";
 
 /** One stem opened from the level above: what to go back to, and how it stood. */
 export interface StemLevel {
@@ -190,12 +198,22 @@ function newTrack(clip: ClipInfo, extra: Partial<Track> = {}): Track {
   return { clip, gain: 1, muted: false, soloed: false, inMaster: true, offset: 0, ...extra };
 }
 
-function setTracks(update: (current: Track[]) => Track[]) {
-  set({ tracks: update(get().tracks) });
+/**
+ * Changes the session and records the change for undo, as one step. `key`
+ * merges a run of changes to the same thing (a slider being dragged) into one.
+ */
+function commit(label: string, update: Partial<SessionState>, key?: string) {
+  const before = shapeOf(get());
+  set(update);
+  recordSession(label, before, shapeOf(get()), key);
+}
+
+function commitTracks(label: string, update: (current: Track[]) => Track[], key?: string) {
+  commit(label, { tracks: update(get().tracks) }, key);
 }
 
 function replaceClip(clip: ClipInfo) {
-  setTracks((current) => current.map((track) => (track.clip.id === clip.id ? { ...track, clip } : track)));
+  set({ tracks: get().tracks.map((track) => (track.clip.id === clip.id ? { ...track, clip } : track)) });
 }
 
 /** The playhead, or the start if there is no engine. Pauses playback first if asked. */
@@ -208,10 +226,20 @@ async function playheadNow(pause = false): Promise<number> {
   }
 }
 
-/** Runs a clip-changing command, swapping the new clip in. Returns whether it worked. */
-async function clipCommand(run: () => Promise<ClipInfo>): Promise<boolean> {
+/**
+ * Swaps in a clip Rust just edited, and records the edit for undo: as many
+ * steps as its version moved on, since one command may make several edits.
+ */
+function clipChanged(label: string, clip: ClipInfo) {
+  const before = get().tracks.find((track) => track.clip.id === clip.id)?.clip;
+  replaceClip(clip);
+  recordAudio(label, clip.id, before ? clip.version - before.version : 1);
+}
+
+/** Runs a command that edits a clip's audio. Returns whether it worked. */
+async function clipCommand(label: string, run: () => Promise<ClipInfo>): Promise<boolean> {
   try {
-    replaceClip(await run());
+    clipChanged(label, await run());
     set({ error: null });
     return true;
   } catch (err) {
@@ -248,7 +276,9 @@ export async function openPaths(paths: string[]) {
   }
 
   // One state update for the batch, so the mix is published once.
-  if (imported.length > 0) setTracks((current) => [...current, ...imported]);
+  if (imported.length > 0) {
+    commitTracks(imported.length === 1 ? "Add track" : "Add tracks", (current) => [...current, ...imported]);
+  }
   // A single file added in Beat mode may well be a vocal to build a beat on.
   if (imported.length === 1) offerAsVocal(imported[0].clip.id);
   if (failures.length > 0) {
@@ -277,7 +307,9 @@ export async function browseForFiles() {
 /** Applies a destructive edit. Returns whether it went through. */
 export function editSelection(kind: "delete" | "crop", selection: Selection) {
   const edit = kind === "delete" ? deleteRange : cropRange;
-  return clipCommand(() => edit(selection.clipId, selection.start, selection.end));
+  return clipCommand(kind === "delete" ? "Delete" : "Crop", () =>
+    edit(selection.clipId, selection.start, selection.end),
+  );
 }
 
 /** Copies a selection. Returns the clipboard's length, or null if it failed. */
@@ -294,58 +326,77 @@ export async function copySelection(selection: Selection): Promise<number | null
 
 /** Pastes over a range of a track, or inserts when the range is empty. */
 export function pasteInto(target: Selection, silence: number) {
-  return clipCommand(() => pasteRange(target.clipId, target.start, target.end, silence));
+  return clipCommand("Paste", () => pasteRange(target.clipId, target.start, target.end, silence));
 }
 
-export function undoTrack(clipId: number) {
-  return clipCommand(() => undoEdit(clipId));
-}
-
-export function renameTrack(clipId: number, name: string) {
-  void clipCommand(() => renameClip(clipId, name));
+export async function renameTrack(clipId: number, name: string) {
+  const from = get().tracks.find((track) => track.clip.id === clipId)?.clip.name;
+  try {
+    const clip = await renameClip(clipId, name);
+    replaceClip(clip);
+    if (from !== undefined) recordRename(clipId, from, clip.name);
+    set({ error: null });
+  } catch (err) {
+    set({ error: message(err) });
+  }
 }
 
 /** Joins a whole file onto a track, before or after what is there. */
 export function insertFile(clipId: number, path: string, atEnd: boolean) {
-  return clipCommand(() => insertAudioFile(clipId, path, atEnd));
+  return clipCommand("Insert file", () => insertAudioFile(clipId, path, atEnd));
 }
 
-/** Puts a clip edited elsewhere (a dialog, say) back on its track. */
-export function clipEdited(clip: ClipInfo) {
-  replaceClip(clip);
+/** Puts a clip edited elsewhere (a dialog, say) back on its track, recording the edit. */
+export function clipEdited(clip: ClipInfo, label = "Adjust") {
+  clipChanged(label, clip);
 }
 
 // ----- Tracks -----
 
+/** What undo calls a change to these track settings. */
+function changeLabel(changes: Partial<Track>): string {
+  const keys = Object.keys(changes);
+  if (keys.length !== 1) return "Track settings";
+  return (
+    {
+      gain: "Volume",
+      muted: "Mute",
+      soloed: "Solo",
+      inMaster: "Master",
+      offset: "Move track",
+      fx: "Effects",
+    } as Record<string, string>
+  )[keys[0]] ?? "Track settings";
+}
+
 export function changeTrack(clipId: number, changes: Partial<Track>) {
-  setTracks((current) =>
-    current.map((track) => (track.clip.id === clipId ? { ...track, ...changes } : track)),
+  commitTracks(
+    changeLabel(changes),
+    (current) => current.map((track) => (track.clip.id === clipId ? { ...track, ...changes } : track)),
+    `track:${clipId}:${Object.keys(changes).sort().join(",")}`,
   );
 }
 
-/** Forgets a stem and every stem inside it, closing their tracks' clips. */
-function dropStem(id: string) {
-  const { stems } = get();
-  const family = stemFamily(id, stems);
-  stems.forEach((stem) => {
-    if (family.has(stem.id)) stem.tracks.forEach((track) => void closeClip(track.clip.id));
-  });
-  set({ stems: stems.filter((stem) => !family.has(stem.id)) });
-}
-
+/**
+ * Deletes a track, and with a stem track, the stem and every stem inside it.
+ * Its clips close once undo no longer needs them.
+ */
 export function removeTrack(clipId: number) {
-  const removed = get().tracks.find((track) => track.clip.id === clipId);
-  setTracks((current) => current.filter((track) => track.clip.id !== clipId));
-  void closeClip(clipId);
-  if (removed?.stemId) dropStem(removed.stemId);
+  const { tracks, stems } = get();
+  const removed = tracks.find((track) => track.clip.id === clipId);
+  const family = removed?.stemId ? stemFamily(removed.stemId, stems) : new Set<string>();
+  commit("Delete track", {
+    tracks: tracks.filter((track) => track.clip.id !== clipId),
+    stems: family.size > 0 ? stems.filter((stem) => !family.has(stem.id)) : stems,
+  });
 }
 
 export function reorderTracks(from: number, slot: number) {
-  setTracks((current) => moveItem(current, from, slot));
+  commitTracks("Reorder tracks", (current) => moveItem(current, from, slot));
 }
 
 export function addRecording(clip: ClipInfo) {
-  setTracks((current) => [...current, newTrack(clip)]);
+  commitTracks("Record", (current) => [...current, newTrack(clip)]);
   offerAsVocal(clip.id);
 }
 
@@ -356,7 +407,7 @@ export async function addNewTrack(source: NewTrackSource, offset: number): Promi
       source.kind === "blank"
         ? await newBlankClip(source.seconds, `Blank ${(blankCount += 1)}`)
         : await newClipFromClipboard(`Copied ${(copiedCount += 1)}`);
-    setTracks((current) => [...current, newTrack(clip, { offset })]);
+    commitTracks("Add track", (current) => [...current, newTrack(clip, { offset })]);
     set({ error: null });
     return clip.id;
   } catch (err) {
@@ -367,27 +418,25 @@ export async function addNewTrack(source: NewTrackSource, offset: number): Promi
 
 // ----- The whole session -----
 
-/** Closes every clip the session holds: this level, the levels above, and all stems. */
-function closeEverything() {
-  const { tracks, stemTrail, stems } = get();
-  const ids = new Set<number>();
-  const add = (list: Track[]) => list.forEach((track) => ids.add(track.clip.id));
-  add(tracks);
-  stemTrail.forEach((level) => add(level.parentTracks));
-  stems.forEach((stem) => add(stem.tracks));
-  ids.forEach((id) => void closeClip(id));
-  set({ stems: [], stemTrail: [] });
-}
-
+/**
+ * Empties the session, this level and every level above, and forgets undo.
+ * Every clip it held closes, since nothing refers to it any more.
+ */
 export function closeAll() {
-  closeEverything();
-  set({ tracks: [], patterns: [], error: null, projectName: null });
+  clearHistory();
+  set({ tracks: [], patterns: [], stems: [], stemTrail: [], error: null, projectName: null });
 }
 
-/** Swaps the whole session for an opened project's tracks, patterns and stems. */
+/** Swaps the whole session for an opened project's tracks, patterns and stems. Undo starts afresh. */
 export function replaceSession(opened: OpenedProject) {
-  closeEverything();
-  set({ tracks: opened.tracks, patterns: opened.patterns, stems: opened.stems ?? [], error: null });
+  clearHistory();
+  set({
+    tracks: opened.tracks,
+    patterns: opened.patterns,
+    stems: opened.stems ?? [],
+    stemTrail: [],
+    error: null,
+  });
 }
 
 /** Records that the session now matches the project `name` on disk. */
@@ -414,14 +463,14 @@ export async function commitPattern(pattern: Pattern, editor: PatternEditor) {
     const clips = await Promise.all(
       linked.map((t) => renderPattern(pattern, t.clip.name.replace(/\d+(\.\d+)? BPM$/, `${pattern.bpm} BPM`))),
     );
-    set({ patterns: get().patterns.map((p) => (p.id === saved.id ? { ...p, pattern } : p)) });
-    setTracks((current) =>
-      current.map((t) => {
+    // The old clips close once undo no longer needs them.
+    commit("Update pattern", {
+      patterns: get().patterns.map((p) => (p.id === saved.id ? { ...p, pattern } : p)),
+      tracks: get().tracks.map((t) => {
         const index = linked.findIndex((l) => l.clip.id === t.clip.id);
         return index < 0 ? t : { ...t, clip: clips[index] };
       }),
-    );
-    linked.forEach((t) => void closeClip(t.clip.id));
+    });
     return;
   }
 
@@ -432,8 +481,6 @@ export async function commitPattern(pattern: Pattern, editor: PatternEditor) {
 
   const clip = await renderPattern(pattern, `${entry.name} · ${pattern.bpm} BPM`);
 
-  if (entry !== saved) set({ patterns: [...get().patterns, entry] });
-
   // New patterns land at the start of the session-grid bar the playhead is in.
   let offset = 0;
   try {
@@ -441,24 +488,47 @@ export async function commitPattern(pattern: Pattern, editor: PatternEditor) {
   } catch {
     /* No engine; start of the session. */
   }
-  setTracks((current) => [...current, newTrack(clip, { offset, patternId: entry.id })]);
+  commit("Add pattern", {
+    patterns: entry !== saved ? [...get().patterns, entry] : get().patterns,
+    tracks: [...get().tracks, newTrack(clip, { offset, patternId: entry.id })],
+  });
 }
 
 /**
- * Makes a pattern from another project one of this session's. An identical
- * one already here is reused; otherwise it gets a fresh id, and the project's
- * name if its own is taken.
+ * What an action adding things from elsewhere will put in the session, held
+ * back until it is done so it all lands as one undo step.
  */
-function adoptPattern(saved: SavedPattern, project: string): SavedPattern {
-  const { patterns } = get();
+interface Additions {
+  patterns: SavedPattern[];
+  stems: Stem[];
+}
+
+const noAdditions = (): Additions => ({ patterns: [], stems: [] });
+
+/**
+ * Makes a pattern from another project one of this session's, adding it to
+ * `adding`. An identical one already here (or already being added) is reused;
+ * otherwise it gets a fresh id, and the project's name if its own is taken.
+ */
+function adoptPattern(saved: SavedPattern, project: string, adding: Additions): SavedPattern {
+  const patterns = [...get().patterns, ...adding.patterns];
   const existing = patterns.find((p) => samePattern(p.pattern, saved.pattern));
   if (existing) return existing;
   const taken = new Set(patterns.map((p) => p.name));
   let name = taken.has(saved.name) ? `${saved.name} (${project})` : saved.name;
   for (let n = 2; taken.has(name); n++) name = `${saved.name} (${project} ${n})`;
   const entry = { id: newPatternId(), name, pattern: saved.pattern };
-  set({ patterns: [...patterns, entry] });
+  adding.patterns.push(entry);
   return entry;
+}
+
+/** Puts what an action gathered into the session, with its track, as one undo step. */
+function commitAdditions(label: string, adding: Additions, tracks: Track[]) {
+  commit(label, {
+    patterns: adding.patterns.length > 0 ? [...get().patterns, ...adding.patterns] : get().patterns,
+    stems: adding.stems.length > 0 ? [...get().stems, ...adding.stems] : get().stems,
+    tracks: [...get().tracks, ...tracks],
+  });
 }
 
 /**
@@ -477,8 +547,9 @@ export async function addGeneratedBeat(beat: {
     pattern: beat.pattern,
   };
   const clip = await renderPattern(beat.pattern, beat.name);
-  set({ patterns: [...get().patterns, entry] });
-  setTracks((current) => [...current, newTrack(clip, { offset: Math.max(0, beat.offset), patternId: entry.id })]);
+  commitAdditions("Add beat", { patterns: [entry], stems: [] }, [
+    newTrack(clip, { offset: Math.max(0, beat.offset), patternId: entry.id }),
+  ]);
   if (beat.setTempo) changeBeat({ bpm: beat.pattern.bpm });
   set({ error: null });
 }
@@ -502,13 +573,11 @@ export async function makeStem(clipIds: number[], name: string): Promise<number 
     const clip = await renderMix(members, stemName);
     const stem: Stem = { id: newStemId(), name: stemName, tracks: members };
     const track = newTrack(clip, { offset: start, stemId: stem.id });
-    set({ stems: [...get().stems, stem] });
-    setTracks((current) => {
-      const first = current.findIndex((t) => clipIds.includes(t.clip.id));
-      const kept = current.filter((t) => !clipIds.includes(t.clip.id));
-      const at = current.slice(0, Math.max(first, 0)).filter((t) => !clipIds.includes(t.clip.id)).length;
-      return [...kept.slice(0, at), track, ...kept.slice(at)];
-    });
+    const current = get().tracks;
+    const first = current.findIndex((t) => clipIds.includes(t.clip.id));
+    const kept = current.filter((t) => !clipIds.includes(t.clip.id));
+    const at = current.slice(0, Math.max(first, 0)).filter((t) => !clipIds.includes(t.clip.id)).length;
+    commit("Make stem", { stems: [...get().stems, stem], tracks: [...kept.slice(0, at), track, ...kept.slice(at)] });
     set({ error: null });
     return clip.id;
   } catch (err) {
@@ -534,6 +603,7 @@ export async function openStem(clipId: number) {
     parentTracks: get().tracks,
     enteredKey: mixKey(stem.tracks),
   };
+  enterStem(shapeOf(get()));
   set({ stemTrail: [...get().stemTrail, level], tracks: stem.tracks });
   void transportSeek(Math.max(0, at - track.offset)).catch(() => {});
 }
@@ -546,11 +616,10 @@ export async function openStem(clipId: number) {
 export async function leaveStems(depth: number) {
   let trail = get().stemTrail;
   if (trail.length <= depth || stemBusy) return;
+  const levels = trail.length - depth;
   stemBusy = true;
   set({ mixingStem: true });
-  // Old clips are closed only once every level has been mixed, and new ones
-  // are closed again if any level fails, so a failure changes nothing.
-  const replaced: number[] = [];
+  // New clips are closed again if any level fails, so a failure changes nothing.
   const rendered: number[] = [];
   try {
     let at = await playheadNow(true);
@@ -562,26 +631,27 @@ export async function leaveStems(depth: number) {
       let parent = level.parentTracks;
       if (current.length === 0 || !stemTrack) {
         parent = parent.filter((t) => t.clip.id !== level.clipId);
-        replaced.push(level.clipId);
         all = all.filter((stem) => stem.id !== level.stemId);
       } else {
         if (mixKey(current) !== level.enteredKey) {
           const clip = await renderMix(current, stemTrack.clip.name);
           rendered.push(clip.id);
-          replaced.push(level.clipId);
           parent = parent.map((t) => (t.clip.id === level.clipId ? { ...t, clip } : t));
         }
         const members = current;
-        all = all.map((stem) =>
-          stem.id === level.stemId ? { ...stem, name: stemTrack.clip.name, tracks: members } : stem,
-        );
+        const name = stemTrack.clip.name;
+        // Left alone, the list stays the same list, so undo sees no change.
+        if (all.some((stem) => stem.id === level.stemId && (stem.tracks !== members || stem.name !== name))) {
+          all = all.map((stem) => (stem.id === level.stemId ? { ...stem, name, tracks: members } : stem));
+        }
       }
       at += stemTrack?.offset ?? 0;
       current = parent;
       trail = trail.slice(0, -1);
     }
-    replaced.forEach((id) => void closeClip(id));
+    // The clips replaced close once undo no longer needs them.
     set({ stems: all, stemTrail: trail, tracks: current, error: null });
+    leaveStemsInHistory(levels, shapeOf(get()));
     void transportSeek(at).catch(() => {});
   } catch (err) {
     rendered.forEach((id) => void closeClip(id));
@@ -597,7 +667,7 @@ export async function leaveStems(depth: number) {
  * with its patterns and stems brought along so the stem can be opened and
  * changed here. The project's own timeline is kept inside the stem.
  */
-async function stemFromProject(project: string, offset: number): Promise<Track> {
+async function stemFromProject(project: string, offset: number, adding: Additions): Promise<Track> {
   const opened = await openProject(project);
   const nestedStems = opened.stems ?? [];
   try {
@@ -608,7 +678,7 @@ async function stemFromProject(project: string, offset: number): Promise<Track> 
       const saved = track.patternId ? kept.get(track.patternId) : undefined;
       return {
         ...track,
-        patternId: saved ? adoptPattern(saved, project).id : undefined,
+        patternId: saved ? adoptPattern(saved, project, adding).id : undefined,
         stemId: track.stemId ? stemIds.get(track.stemId) : undefined,
       };
     };
@@ -620,7 +690,7 @@ async function stemFromProject(project: string, offset: number): Promise<Track> 
       name: s.name,
       tracks: s.tracks.map(adopt),
     }));
-    set({ stems: [...get().stems, ...nested, stem] });
+    adding.stems.push(...nested, stem);
     return newTrack(clip, { offset, stemId: stem.id });
   } catch (err) {
     opened.tracks.forEach((track) => void closeClip(track.clip.id));
@@ -642,12 +712,13 @@ async function stemFromBeats(
   picked: SavedPattern[],
   fileTracks: BeatTrack[],
   offset: number,
+  adding: Additions,
 ): Promise<Track> {
   if (picked.length === 0) throw new Error("Pick at least one beat to make a stem of");
   const members: Track[] = [];
   try {
     for (const saved of picked) {
-      const entry = adoptPattern(saved, source);
+      const entry = adoptPattern(saved, source, adding);
       const placed = fileTracks.filter((t) => t.patternId === saved.id);
       const label = `${entry.name} · ${entry.pattern.bpm} BPM`;
       if (placed.length === 0) {
@@ -674,7 +745,7 @@ async function stemFromBeats(
     const stemName = name.trim() || "Stem";
     const clip = await renderMix(members, stemName);
     const stem: Stem = { id: newStemId(), name: stemName, tracks: members };
-    set({ stems: [...get().stems, stem] });
+    adding.stems.push(stem);
     return newTrack(clip, { offset: offset + start, stemId: stem.id });
   } catch (err) {
     members.forEach((track) => void closeClip(track.clip.id));
@@ -697,22 +768,23 @@ export async function addFromProject(item: ProjectItem): Promise<number | null> 
       /* No engine; start of the session. */
     }
 
+    const adding = noAdditions();
     let track: Track;
     if (item.kind === "track") {
       const loaded = await importProjectTrack(item.project, item.track.index);
-      const entry = item.pattern && adoptPattern(item.pattern, item.project);
+      const entry = item.pattern && adoptPattern(item.pattern, item.project, adding);
       // A solo carried over would silence the rest of this session.
       track = { ...loaded, soloed: false, offset, patternId: entry?.id };
     } else if (item.kind === "stem") {
-      track = await stemFromProject(item.project, offset);
+      track = await stemFromProject(item.project, offset, adding);
     } else if (item.kind === "beatsStem") {
-      track = await stemFromBeats(item.project || "beats file", item.name, item.patterns, item.tracks, offset);
+      track = await stemFromBeats(item.project || "beats file", item.name, item.patterns, item.tracks, offset, adding);
     } else {
-      const entry = adoptPattern(item.pattern, item.project);
+      const entry = adoptPattern(item.pattern, item.project, adding);
       const clip = await renderPattern(entry.pattern, `${entry.name} · ${entry.pattern.bpm} BPM`);
       track = newTrack(clip, { offset, patternId: entry.id });
     }
-    setTracks((current) => [...current, track]);
+    commitAdditions(item.kind === "track" ? "Add track" : item.kind === "beat" ? "Add beat" : "Add stem", adding, [track]);
     set({ error: null });
     return track.clip.id;
   } catch (err) {

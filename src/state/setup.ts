@@ -7,6 +7,7 @@ import { useAutosave } from "../lib/useAutosave";
 import { syncMasterBus } from "./beat";
 import { useDialogs } from "./dialogs";
 import { pruneEditing } from "./editing";
+import { collectClips } from "./history";
 import { checkForRecovery, guardWindowClose, loadWorkspace } from "./project";
 import {
   openPaths,
@@ -41,6 +42,7 @@ function useAppSetup() {
       refitOnGrowth(),
       followPlayheadWhilePlaying(),
       pruneEditing(),
+      collectClips(),
       checkForRecovery(),
       loadWorkspace(),
       guardWindowClose(),

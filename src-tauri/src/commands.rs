@@ -37,6 +37,7 @@ pub struct ClipInfo {
     /// Bumped on every edit; the UI refetches peaks when it changes.
     pub version: u32,
     pub can_undo: bool,
+    pub can_redo: bool,
 }
 
 fn clip_info(id: u64, entry: &ClipEntry) -> ClipInfo {
@@ -53,6 +54,7 @@ fn clip_info(id: u64, entry: &ClipEntry) -> ClipInfo {
         file_size_bytes: entry.file_size_bytes,
         version: entry.version,
         can_undo: entry.can_undo(),
+        can_redo: entry.can_redo(),
     }
 }
 
@@ -336,6 +338,11 @@ pub async fn new_clip_from_clipboard(app: AppHandle, name: String) -> Result<Cli
 #[tauri::command]
 pub fn undo_edit(clip_id: u64, store: State<ClipStore>) -> Result<ClipInfo, String> {
     store.undo(clip_id, |entry| clip_info(clip_id, entry))
+}
+
+#[tauri::command]
+pub fn redo_edit(clip_id: u64, store: State<ClipStore>) -> Result<ClipInfo, String> {
+    store.redo(clip_id, |entry| clip_info(clip_id, entry))
 }
 
 /// Gives a clip a new name, as typed on its track header.

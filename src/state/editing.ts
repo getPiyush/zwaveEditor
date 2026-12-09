@@ -14,9 +14,10 @@ import {
   makeStem as makeStemInSession,
   openPaths,
   pasteInto,
-  undoTrack,
+  setError,
   useSession,
 } from "./session";
+import { redo as redoInHistory, undo as undoInHistory } from "./history";
 import { playhead, seek, seekUnclamped } from "./transport";
 import { useView } from "./view";
 
@@ -24,8 +25,6 @@ interface EditingState {
   selection: Selection | null;
   /** The track last clicked; paste lands here when nothing is selected. */
   activeClipId: number | null;
-  /** The track last edited; ⌘Z undoes on it. */
-  lastEdited: number | null;
   /** Length of what is on the clipboard, in seconds, or null if nothing is. */
   clipboard: number | null;
   /**
@@ -39,7 +38,6 @@ interface EditingState {
 export const useEditing = create<EditingState>(() => ({
   selection: null,
   activeClipId: null,
-  lastEdited: null,
   clipboard: null,
   filler: false,
   fillerGapDraft: "0",
@@ -112,7 +110,7 @@ export async function applyEdit(kind: "delete" | "crop") {
   if (!selection) return;
   const offset = trackById(selection.clipId)?.offset ?? 0;
   if (await editSelection(kind, selection)) {
-    set({ lastEdited: selection.clipId, selection: null });
+    set({ selection: null });
     if (kind === "crop") seek(offset);
   }
 }
@@ -154,7 +152,7 @@ export async function paste() {
   }
 
   if (await pasteInto(target, silence)) {
-    set({ lastEdited: target.clipId, activeClipId: target.clipId, selection: null });
+    set({ activeClipId: target.clipId, selection: null });
     // Not `seek`: the session may have just grown past the duration it clamps to.
     seekUnclamped(offset + target.start + silence + clipboard);
   }
@@ -165,21 +163,28 @@ export function canPaste(state: EditingState = get()): boolean {
   return state.clipboard !== null && (state.selection !== null || trackById(state.activeClipId) !== undefined);
 }
 
-export async function undo(clipId: number) {
-  if (await undoTrack(clipId)) set({ selection: null });
+/**
+ * Undoes or redoes the session's last step, whatever track it was on. The
+ * selection is cleared, since the audio under it may have moved.
+ */
+async function step(run: () => Promise<string | null>) {
+  try {
+    if ((await run()) !== null) set({ selection: null });
+  } catch (err) {
+    setError(err instanceof Error ? err.message : String(err));
+  }
 }
 
-/** ⌘Z: undoes on the track edited last. */
-export function undoLast() {
-  const { lastEdited } = get();
-  if (lastEdited !== null) void undo(lastEdited);
-}
+/** ⌘Z. */
+export const undo = () => step(undoInHistory);
+/** ⌘⇧Z. */
+export const redo = () => step(redoInHistory);
 
 export async function repeatSelection(count: number) {
   const { selection } = get();
   if (!selection) return;
   try {
-    clipEdited(await repeatRange(selection.clipId, selection.start, selection.end, count));
+    clipEdited(await repeatRange(selection.clipId, selection.start, selection.end, count), "Repeat");
     set({ selection: null });
   } catch {
     // The dialog stays open; nothing changed.
@@ -259,13 +264,13 @@ export async function dropTune(path: string, target: { kind: "new" } | { kind: "
   if (target.kind === "new") {
     void openPaths([path]);
   } else if (await insertFile(target.clipId, path, target.kind === "after")) {
-    set({ lastEdited: target.clipId, activeClipId: target.clipId, selection: null });
+    set({ activeClipId: target.clipId, selection: null });
   }
 }
 
-/** Forgets the selection and what was last edited, as when a new session is loaded. */
+/** Forgets the selection, as when a new session is loaded. */
 export function resetEditing() {
-  set({ selection: null, lastEdited: null });
+  set({ selection: null });
 }
 
 /** A selection cannot outlive the track it belongs to, and neither can focus. Returns a cleanup. */

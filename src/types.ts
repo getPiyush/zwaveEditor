@@ -12,6 +12,7 @@ export interface ClipInfo {
   /** Bumped on every edit; cached peaks are stale when it changes. */
   version: number;
   canUndo: boolean;
+  canRedo: boolean;
 }
 
 export interface PeakData {

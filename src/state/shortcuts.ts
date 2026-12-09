@@ -1,7 +1,18 @@
 import { useEffect } from "react";
 
 import { hide, recoveryPromptOpen, setRemovingClipId, show, useDialogs } from "./dialogs";
-import { applyEdit, arrowSelect, canPaste, copy, paste, selectAll, setSelection, undoLast, useEditing } from "./editing";
+import {
+  applyEdit,
+  arrowSelect,
+  canPaste,
+  copy,
+  paste,
+  redo,
+  selectAll,
+  setSelection,
+  undo,
+  useEditing,
+} from "./editing";
 import { togglePlay } from "./playback";
 import { openProjectDialog, quickSave, saveAs } from "./project";
 import { sessionDuration, useSession } from "./session";
@@ -41,7 +52,10 @@ const when =
 
 /** Every keyboard shortcut in the session, in the order they are matched. */
 export const SHORTCUTS: Shortcut[] = [
-  { keys: ["z"], mod: true, description: "Undo the last edit on the track edited last", run: undoLast },
+  { keys: ["z"], mod: true, shift: false, description: "Undo", run: () => void undo() },
+  { keys: ["z"], mod: true, shift: true, description: "Redo", run: () => void redo() },
+  // Windows and Linux habit; on a Mac ⌘Y is left alone.
+  ...(IS_MAC ? [] : [{ keys: ["y"], mod: true, description: "Redo", run: () => void redo() }]),
   { keys: ["c"], mod: true, description: "Copy the selection", run: when(hasSelection, () => copy(false)) },
   { keys: ["x"], mod: true, description: "Cut the selection", run: when(hasSelection, () => copy(true)) },
   {

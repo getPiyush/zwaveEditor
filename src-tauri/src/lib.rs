@@ -50,6 +50,7 @@ pub fn run() {
             commands::new_blank_clip,
             commands::new_clip_from_clipboard,
             commands::undo_edit,
+            commands::redo_edit,
             commands::rename_clip,
             commands::export_tracks,
             commands::export_master,
