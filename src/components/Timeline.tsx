@@ -2,6 +2,7 @@ import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react
 
 import { barSeconds, beatSeconds, gridSeconds, snapTime } from "../lib/beat";
 import { formatTime } from "../lib/format";
+import { usePlayhead, type Playhead } from "../lib/playhead";
 import { useReorder } from "../lib/useReorder";
 import {
   niceTickInterval,
@@ -65,7 +66,7 @@ interface Props {
   tracks: Track[];
   view: ViewRange;
   duration: number;
-  playhead: number;
+  playhead: Playhead;
   onViewChange: (view: ViewRange) => void;
   onSeek: (seconds: number) => void;
   onTrackChange: (clipId: number, changes: Partial<Track>) => void;
@@ -398,8 +399,6 @@ export function Timeline({
     onHoverTimeChange(null);
   };
 
-  const playheadX = timeToX(playhead, view, laneWidth);
-  const playheadVisible = playhead >= view.start && playhead <= view.end;
   const anySoloed = tracks.some((track) => track.soloed);
 
   return (
@@ -529,11 +528,7 @@ export function Timeline({
         {hoverX !== null && (
           <div className="timeline__hover-line" style={{ transform: `translateX(${hoverX}px)` }} />
         )}
-        {playheadVisible && (
-          <div className="timeline__playhead" style={{ transform: `translateX(${playheadX}px)` }}>
-            <span className="timeline__playhead-cap" />
-          </div>
-        )}
+        <PlayheadLine playhead={playhead} view={view} laneWidth={laneWidth} />
       </div>
 
       <div
@@ -551,6 +546,31 @@ export function Timeline({
 }
 
 /** Pixels between labels on the beat ruler, at the least. */
+/**
+ * The playhead line. It moves every frame during playback, so it subscribes on
+ * its own and the rest of the timeline doesn't re-render with it.
+ */
+function PlayheadLine({
+  playhead,
+  view,
+  laneWidth,
+}: {
+  playhead: Playhead;
+  view: ViewRange;
+  laneWidth: number;
+}) {
+  const position = usePlayhead(playhead);
+  if (position < view.start || position > view.end) return null;
+  return (
+    <div
+      className="timeline__playhead"
+      style={{ transform: `translateX(${timeToX(position, view, laneWidth)}px)` }}
+    >
+      <span className="timeline__playhead-cap" />
+    </div>
+  );
+}
+
 const BAR_LABEL_MIN_PX = 44;
 
 /** Bars numbered from 1, with beat ticks once there is room for them. */

@@ -15,6 +15,7 @@ import { gridSeconds } from "../lib/beat";
 import { formatTime } from "../lib/format";
 import { nextStemName, stemsUsedBy } from "../lib/stem";
 import { isRunningInTauri } from "../lib/tauri";
+import { usePlayhead, type Playhead } from "../lib/playhead";
 import { useTransport } from "../lib/useTransport";
 import { clampView, trackEnd, xToTime, zoomView } from "../lib/waveform";
 import type {
@@ -47,6 +48,7 @@ import { SessionMinimap } from "./SessionMinimap";
 import { StemDialog } from "./StemDialog";
 import { Timeline } from "./Timeline";
 import { SessionMenu } from "./SessionMenu";
+import { PlayheadText } from "./PlayheadText";
 import { PauseIcon, PlayIcon, StopIcon, TransportBar } from "./TransportBar";
 import { TunesPanel } from "./TunesPanel";
 
@@ -107,6 +109,34 @@ interface Props {
 function pastePoint(track: Track, playhead: number, filler: boolean): number {
   const at = Math.max(playhead - track.offset, 0);
   return filler ? at : Math.min(at, track.clip.durationSecs);
+}
+
+/**
+ * The paste-at-playhead readout in the edit bar. It follows the playhead, so
+ * it subscribes on its own rather than re-rendering the whole screen.
+ */
+function PastePointText({
+  playhead,
+  track,
+  filler,
+  fillerGap,
+}: {
+  playhead: Playhead;
+  track: Track;
+  filler: boolean;
+  fillerGap: number;
+}) {
+  const at = pastePoint(track, usePlayhead(playhead), filler);
+  // Silence a paste at the playhead would lay down ahead of the clipboard.
+  const silence = fillerGap + Math.max(at - track.clip.durationSecs, 0);
+  return (
+    <>
+      {formatTime(at)}
+      {silence > 0 && (
+        <span className="editbar__length">(after {formatTime(silence)} of silence)</span>
+      )}
+    </>
+  );
 }
 
 /** Everything a saved project records, to tell whether the session has moved on from it. */
@@ -175,7 +205,7 @@ export function SessionScreen({
 }: Props) {
   const insideStem = stemTrail.length > 0;
   const [showMakeStem, setShowMakeStem] = useState(false);
-  const { state, position, anticipate } = useTransport();
+  const { state, playhead, anticipate } = useTransport();
   const [view, setView] = useState<ViewRange>({ start: 0, end: 1 });
   const [hoverTime, setHoverTime] = useState<number | null>(null);
   const [followPlayhead, setFollowPlayhead] = useState(true);
@@ -249,10 +279,6 @@ export function SessionScreen({
     : undefined;
   const activeTrack = tracks.find((track) => track.clip.id === activeClipId);
 
-  // Read through a ref where it is needed in callbacks, so they are not rebuilt
-  // on every animation frame of playback.
-  const positionRef = useRef(position);
-  positionRef.current = position;
 
   // Refit when the session grows, but only for someone who was already looking
   // at the whole thing — a zoomed-in view should stay where it is.
@@ -412,7 +438,7 @@ export function SessionScreen({
       target = selection;
       offset = selectedTrack.offset;
     } else if (activeTrack) {
-      const aimed = pastePoint(activeTrack, positionRef.current, filler);
+      const aimed = pastePoint(activeTrack, playhead.get(), filler);
       const at = Math.min(aimed, activeTrack.clip.durationSecs);
       target = { clipId: activeTrack.clip.id, start: at, end: at };
       offset = activeTrack.offset;
@@ -430,7 +456,7 @@ export function SessionScreen({
       anticipate(after);
       void transportSeek(after);
     }
-  }, [clipboard, selection, selectedTrack, activeTrack, onPaste, anticipate, filler, fillerGap]);
+  }, [clipboard, selection, selectedTrack, activeTrack, onPaste, anticipate, filler, fillerGap, playhead]);
 
   const undo = useCallback(
     async (clipId: number) => {
@@ -450,13 +476,13 @@ export function SessionScreen({
   // A new track becomes the active one, so a paste at the playhead lands on it.
   const addTrack = useCallback(
     async (source: NewTrackSource) => {
-      const offset = source.kind === "clipboard" ? positionRef.current : 0;
+      const offset = source.kind === "clipboard" ? playhead.get() : 0;
       const clipId = await onNewTrack(source, offset);
       if (clipId === null) return;
       setActiveClipId(clipId);
       setSelection(null);
     },
-    [onNewTrack],
+    [onNewTrack, playhead],
   );
 
   const addFromProject = useCallback(
@@ -507,7 +533,7 @@ export function SessionScreen({
         state = selection
           ? { clipId: track.clip.id, anchor: selection.start, edge: selection.end }
           : (() => {
-              const at = clamp(position - track.offset);
+              const at = clamp(playhead.get() - track.offset);
               return { clipId: track.clip.id, anchor: at, edge: at };
             })();
       }
@@ -522,16 +548,27 @@ export function SessionScreen({
       setActiveClipId(track.clip.id);
       setSelection(end > start ? { clipId: track.clip.id, start, end } : null);
     },
-    [selectedTrack, activeTrack, selection, position, beat, view],
+    [selectedTrack, activeTrack, selection, playhead, beat, view],
   );
 
   // Keep the playhead on screen while playing, unless the user has scrolled away.
+  // Subscribes to the playhead instead of re-rendering on it; only a page turn
+  // sets state.
   useEffect(() => {
     if (!state.playing || !followPlayhead) return;
-    if (position >= view.start && position <= view.end) return;
-    const span = view.end - view.start;
-    setView(clampView({ start: position, end: position + span }, duration));
-  }, [position, state.playing, followPlayhead, view, duration]);
+    const follow = () => {
+      const position = playhead.get();
+      const current = viewRef.current;
+      if (position >= current.start && position <= current.end) return;
+      const span = current.end - current.start;
+      const next = clampView({ start: position, end: position + span }, duration);
+      // Until the re-render lands, keep later frames from turning the page again.
+      viewRef.current = next;
+      setView(next);
+    };
+    follow();
+    return playhead.subscribe(follow);
+  }, [playhead, state.playing, followPlayhead, duration]);
 
   useEffect(() => {
     const onKeyDown = (event: KeyboardEvent) => {
@@ -633,11 +670,6 @@ export function SessionScreen({
 
   const inMasterCount = tracks.filter((track) => track.inMaster).length;
 
-  // Silence a paste at the playhead would lay down ahead of the clipboard.
-  const pasteSilence = activeTrack
-    ? fillerGap +
-      Math.max(pastePoint(activeTrack, position, filler) - activeTrack.clip.durationSecs, 0)
-    : 0;
 
   const fillerControls = (
     <span className="editbar__filler">
@@ -797,7 +829,7 @@ export function SessionScreen({
             <span className="session__divider" aria-hidden="true" />
             <BeatBar
               settings={beat}
-              position={position}
+              playhead={playhead}
               patterns={patterns}
               onChange={onBeatChange}
               onNewPattern={onNewPattern}
@@ -860,7 +892,7 @@ export function SessionScreen({
 
       <TransportBar
         state={state}
-        position={position}
+        playhead={playhead}
         duration={duration}
         onPlayPause={togglePlay}
         onStop={stop}
@@ -920,10 +952,12 @@ export function SessionScreen({
         <div className="editbar">
           <span className="editbar__range">
             <strong>{activeTrack.clip.name}</strong> clipboard {formatTime(clipboard)} → at{" "}
-            {formatTime(pastePoint(activeTrack, position, filler))}
-            {pasteSilence > 0 && (
-              <span className="editbar__length">(after {formatTime(pasteSilence)} of silence)</span>
-            )}
+            <PastePointText
+              playhead={playhead}
+              track={activeTrack}
+              filler={filler}
+              fillerGap={fillerGap}
+            />
           </span>
           <div className="editbar__actions">
             {fillerControls}
@@ -967,7 +1001,7 @@ export function SessionScreen({
               tracks={tracks}
               view={view}
               duration={duration}
-              playhead={position}
+              playhead={playhead}
               onViewChange={changeView}
               onSeek={seek}
               onTrackChange={onTrackChange}
@@ -1001,7 +1035,7 @@ export function SessionScreen({
       <footer className="statusbar">
         <span>
           <span className="statusbar__label">Playhead</span>
-          {formatTime(position)}
+          <PlayheadText playhead={playhead} />
         </span>
         <span>
           <span className="statusbar__label">Pointer</span>
@@ -1080,7 +1114,7 @@ export function SessionScreen({
       {showAddTrack && (
         <AddTrackDialog
           clipboard={clipboard}
-          playhead={position}
+          playhead={playhead}
           defaultSeconds={duration > 0 ? duration : 10}
           isImporting={isImporting}
           onBlank={(seconds) => addTrack({ kind: "blank", seconds })}

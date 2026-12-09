@@ -15,6 +15,8 @@ import {
   stopPatternPreview,
 } from "../lib/api";
 import { formatTime } from "../lib/format";
+import { PlayheadText } from "./PlayheadText";
+import type { Playhead } from "../lib/playhead";
 import type {
   BeatTrack,
   BeatsFile,
@@ -32,7 +34,7 @@ interface Props {
   /** Length of what is on the clipboard, in seconds, or null if nothing is. */
   clipboard: number | null;
   /** Where the playhead is; a track of copied sound starts there. */
-  playhead: number;
+  playhead: Playhead;
   /** What the blank length starts out as. */
   defaultSeconds: number;
   isImporting: boolean;
@@ -373,9 +375,15 @@ export function AddTrackDialog({
               <div>
                 <h3>From copied sound</h3>
                 <p>
-                  {clipboard === null
-                    ? "Copy a selection first."
-                    : `${formatTime(clipboard)} of copied sound, starting at the playhead (${formatTime(playhead)}).`}
+                  {clipboard === null ? (
+                    "Copy a selection first."
+                  ) : (
+                    <>
+                      {formatTime(clipboard)} of copied sound, starting at the playhead (
+                      <PlayheadText playhead={playhead} />
+                      ).
+                    </>
+                  )}
                 </p>
               </div>
               <button

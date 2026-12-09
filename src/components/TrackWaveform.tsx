@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from "react";
+import { memo, useEffect, useRef, useState } from "react";
 
 import { getPeaks } from "../lib/api";
 import { drawChannel, prepareCanvas, timeToX } from "../lib/waveform";
@@ -20,8 +20,19 @@ interface Props {
 /**
  * One track's waveform, drawn at its true position on the session timeline —
  * a shorter file simply stops where it ends.
+ *
+ * Memoized: its props only change on zoom, scroll, resize or an edit, but the
+ * timeline re-renders on every pointer move to draw the hover line.
  */
-export function TrackWaveform({ clip, offset, view, width, height, colors, dimmed }: Props) {
+export const TrackWaveform = memo(function TrackWaveform({
+  clip,
+  offset,
+  view,
+  width,
+  height,
+  colors,
+  dimmed,
+}: Props) {
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const [peaks, setPeaks] = useState<PeakData | null>(null);
 
@@ -116,4 +127,4 @@ export function TrackWaveform({ clip, offset, view, width, height, colors, dimme
   ]);
 
   return <canvas ref={canvasRef} className="track__canvas" style={{ height }} />;
-}
+});

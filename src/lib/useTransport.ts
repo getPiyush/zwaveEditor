@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 
 import { transportState } from "./api";
+import { createPlayhead } from "./playhead";
 import type { TransportState } from "../types";
 
 const POLL_MS = 120;
@@ -20,10 +21,13 @@ const IDLE: TransportState = {
  * The engine is polled a few times a second, and the playhead is advanced
  * locally between polls — asking the backend on every frame would be a lot of
  * round trips for a number we can predict exactly.
+ *
+ * The playhead is a store, not state: see `Playhead`. `state` only changes
+ * when the engine reports something new, not on every poll.
  */
 export function useTransport() {
   const [state, setState] = useState<TransportState>(IDLE);
-  const [position, setPosition] = useState(0);
+  const [playhead] = useState(() => createPlayhead());
   const anchor = useRef({ position: 0, at: performance.now(), playing: false, duration: 0 });
 
   useEffect(() => {
@@ -33,7 +37,7 @@ export function useTransport() {
       try {
         const next = await transportState();
         if (!active) return;
-        setState(next);
+        setState((prev) => (sameTransport(prev, next) ? prev : next));
         anchor.current = {
           position: next.positionSecs,
           at: performance.now(),
@@ -58,18 +62,32 @@ export function useTransport() {
     const tick = () => {
       const { position: base, at, playing, duration } = anchor.current;
       const elapsed = playing ? (performance.now() - at) / 1000 : 0;
-      setPosition(Math.min(base + elapsed, duration || base + elapsed));
+      playhead.set(Math.min(base + elapsed, duration || base + elapsed));
       frame = requestAnimationFrame(tick);
     };
     frame = requestAnimationFrame(tick);
     return () => cancelAnimationFrame(frame);
-  }, []);
+  }, [playhead]);
 
   /** Moves the local playhead immediately, without waiting for the next poll. */
   const anticipate = useCallback((seconds: number) => {
     anchor.current = { ...anchor.current, position: seconds, at: performance.now() };
-    setPosition(seconds);
-  }, []);
+    playhead.set(seconds);
+  }, [playhead]);
 
-  return { state, position, anticipate };
+  return { state, playhead, anticipate };
+}
+
+/**
+ * Whether two polls say the same thing. The position is left out: it moves on
+ * every poll while playing, and the playhead store already carries it.
+ */
+function sameTransport(a: TransportState, b: TransportState): boolean {
+  return (
+    a.playing === b.playing &&
+    a.durationSecs === b.durationSecs &&
+    a.ready === b.ready &&
+    a.error === b.error &&
+    a.outputSampleRate === b.outputSampleRate
+  );
 }

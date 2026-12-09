@@ -17,7 +17,7 @@ order to work in.
   holds the store-wide mutex while it runs the DSP.
   - Clone the `Arc<DecodedAudio>` and `version` under the lock, run the DSP
     unlocked, then commit only if `version` hasn't changed.
-- [ ] **A3. The session screen re-renders 60×/s during playback (high).**
+- [x] **A3. The session screen re-renders 60×/s during playback (high).**
   - `useTransport` calls `setPosition` every frame at the top of `SessionScreen`.
   - No `React.memo` anywhere.
   - The keydown effect depends on `position`, so the listener is re-added every
@@ -26,6 +26,13 @@ order to work in.
     time readout read; read `positionRef` in the key handler; memoize
     `TrackHeader`, `TrackWaveform`, `Timeline`; later, push transport state
     from Rust over a Tauri `Channel`.
+  - Done: playhead store (`src/lib/playhead.ts`); only `PlayheadText`,
+    `PlayheadLine` and the paste readout subscribe; follow-playhead subscribes
+    without re-rendering; transport `state` only changes when the engine
+    reports something new; `TrackWaveform` is memoized.
+  - Still open: memoizing `TrackHeader` and `Timeline` first needs their
+    callback props made stable (they get inline closures today); pushing
+    transport state from Rust over a `Channel`.
 - [ ] **A4. Two components hold most of the app.** `App.tsx` (927 lines) and
   `SessionScreen.tsx` (1,229 lines, 59 hooks, ~40 props).
   - Move session state into a store split by area: session, selection and
