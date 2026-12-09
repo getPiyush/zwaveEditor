@@ -30,7 +30,7 @@ pub fn set_workspace(
     path: Option<String>,
     workspace: State<Workspace>,
     engine: State<AudioEngine>,
-) -> Result<WorkspaceInfo, String> {
+) -> Result<WorkspaceInfo, CommandError> {
     workspace.set_root(path.map(PathBuf::from))?;
     // The loaded preview belongs to the tunes folder that was just left.
     engine.mixer.clear_preview();
@@ -45,7 +45,7 @@ pub fn list_tunes(workspace: State<Workspace>) -> Vec<TuneInfo> {
 /// Copies files into the workspace's tunes folder. Returns the library as it
 /// now stands, so the files that did make it show up even when one did not.
 #[tauri::command]
-pub async fn add_tunes(app: AppHandle, paths: Vec<String>) -> Result<AddedTunes, String> {
+pub async fn add_tunes(app: AppHandle, paths: Vec<String>) -> Result<AddedTunes, CommandError> {
     off_main(app, move |app| {
         let tunes_dir = app.state::<Workspace>().tunes_dir();
         let failures = paths
@@ -74,7 +74,7 @@ pub fn remove_tune(
     name: String,
     workspace: State<Workspace>,
     engine: State<AudioEngine>,
-) -> Result<Vec<TuneInfo>, String> {
+) -> Result<Vec<TuneInfo>, CommandError> {
     let tunes_dir = workspace.tunes_dir();
     if engine.mixer.preview_name().as_deref() == Some(name.as_str()) {
         engine.mixer.clear_preview();
@@ -166,7 +166,7 @@ pub async fn save_project(
     patterns: Vec<SavedPattern>,
     stems: Option<Vec<StemSetting>>,
     job: Option<u64>,
-) -> Result<String, String> {
+) -> Result<String, CommandError> {
     let (progress, guard) = start_job(&app, job);
     off_main(app, move |app| {
         let _guard = guard;
@@ -287,7 +287,7 @@ pub async fn autosave_session(
     tracks: Vec<ProjectTrackSetting>,
     patterns: Vec<SavedPattern>,
     stems: Option<Vec<StemSetting>>,
-) -> Result<(), String> {
+) -> Result<(), CommandError> {
     off_main(app, move |app| {
         let store = app.state::<ClipStore>();
         let tracks = resolve_recovery_tracks(&store, tracks)?;
@@ -323,7 +323,7 @@ pub fn recovery_info(workspace: State<Workspace>) -> Option<RecoveryInfo> {
 /// Opens the autosave as `open_project` opens a project. The autosave stays on
 /// disk until the next one replaces it, so a crash straight after loses nothing.
 #[tauri::command]
-pub async fn open_recovery(app: AppHandle) -> Result<OpenedProject, String> {
+pub async fn open_recovery(app: AppHandle) -> Result<OpenedProject, CommandError> {
     off_main(app, move |app| {
         let read = workspace::read_recovery(&app.state::<Workspace>().recovery_dir());
         open_project_from(read, &app.state(), &Progress::none())
@@ -333,7 +333,7 @@ pub async fn open_recovery(app: AppHandle) -> Result<OpenedProject, String> {
 
 /// Throws the autosave away: the work was saved, or the user chose to discard it.
 #[tauri::command]
-pub async fn clear_recovery(app: AppHandle) -> Result<(), String> {
+pub async fn clear_recovery(app: AppHandle) -> Result<(), CommandError> {
     off_main(app, move |app| {
         let _one_at_a_time = RECOVERY_LOCK.lock().unwrap();
         workspace::clear_recovery(&app.state::<Workspace>().recovery_dir())
@@ -348,7 +348,7 @@ pub fn list_projects(workspace: State<Workspace>) -> Vec<ProjectSummary> {
 
 /// Loads a project's tracks as new clips. Nothing is opened if any track fails.
 #[tauri::command]
-pub async fn open_project(app: AppHandle, name: String, job: Option<u64>) -> Result<OpenedProject, String> {
+pub async fn open_project(app: AppHandle, name: String, job: Option<u64>) -> Result<OpenedProject, CommandError> {
     let (progress, guard) = start_job(&app, job);
     off_main(app, move |app| {
         let _guard = guard;
@@ -425,7 +425,7 @@ pub struct ProjectContents {
 
 /// Lists a project's tracks and patterns without loading any audio.
 #[tauri::command]
-pub fn project_contents(name: String, workspace: State<Workspace>) -> Result<ProjectContents, String> {
+pub fn project_contents(name: String, workspace: State<Workspace>) -> Result<ProjectContents, CommandError> {
     let (project, _) = workspace::read_project(&workspace.projects_dir(), &name)?;
     let tracks = project
         .tracks
@@ -442,7 +442,7 @@ pub fn project_contents(name: String, workspace: State<Workspace>) -> Result<Pro
 
 /// Loads one track of a saved project as a new clip, staged as it was saved.
 #[tauri::command]
-pub async fn import_project_track(app: AppHandle, name: String, index: usize) -> Result<OpenedTrack, String> {
+pub async fn import_project_track(app: AppHandle, name: String, index: usize) -> Result<OpenedTrack, CommandError> {
     off_main(app, move |app| {
         let (project, dir) = workspace::read_project(&app.state::<Workspace>().projects_dir(), &name)?;
         let track = project
@@ -492,14 +492,14 @@ pub fn export_beats(
     name: String,
     tracks: Vec<BeatTrack>,
     patterns: Vec<SavedPattern>,
-) -> Result<(), String> {
-    workspace::export_beats(Path::new(&path), &name, tracks, patterns)
+) -> Result<(), CommandError> {
+    Ok(workspace::export_beats(Path::new(&path), &name, tracks, patterns)?)
 }
 
 /// Reads a beats file without rendering anything, so beats can be picked from it.
 #[tauri::command]
-pub fn read_beats(path: String) -> Result<workspace::BeatsFile, String> {
-    workspace::import_beats(Path::new(&path))
+pub fn read_beats(path: String) -> Result<workspace::BeatsFile, CommandError> {
+    Ok(workspace::import_beats(Path::new(&path))?)
 }
 
 /// A beats file that was imported, ready to replace the session.
@@ -516,7 +516,7 @@ pub struct ImportedBeats {
 
 /// Reads a beats file and renders each of its tracks from its pattern.
 #[tauri::command]
-pub async fn import_beats(app: AppHandle, path: String) -> Result<ImportedBeats, String> {
+pub async fn import_beats(app: AppHandle, path: String) -> Result<ImportedBeats, CommandError> {
     off_main(app, move |app| import_beats_blocking(path, &app.state())).await
 }
 

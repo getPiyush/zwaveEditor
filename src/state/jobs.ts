@@ -1,6 +1,7 @@
 import { create } from "zustand";
 
 import { cancelJob as cancelInRust, onJobProgress } from "../lib/api";
+import { errorKind } from "../lib/errors";
 
 /** A long command in flight that the user can see and cancel. */
 export interface Job {
@@ -56,7 +57,7 @@ export function cancelJob(id: number) {
 
 /** Whether an error is a cancellation the user asked for, not a failure to report. */
 export function isCancelled(err: unknown): boolean {
-  return (err instanceof Error ? err.message : String(err)) === "cancelled";
+  return errorKind(err) === "cancelled" || err === "cancelled";
 }
 
 const progressSinks = new Map<number, (fraction: number) => void>();

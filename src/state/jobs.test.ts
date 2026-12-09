@@ -81,3 +81,17 @@ describe("jobs", () => {
     expect(useSession.getState().error).toBeNull();
   });
 });
+
+describe("command errors", () => {
+  it("tells a cancel from a failure by its kind, as Rust sends it", async () => {
+    const { CommandError, errorKind } = await import("../lib/errors");
+    const cancelled = new CommandError("cancelled", "cancelled");
+    const missing = new CommandError("fileMissing", "file not found: /a.wav");
+    expect(isCancelled(cancelled)).toBe(true);
+    expect(isCancelled(missing)).toBe(false);
+    expect(errorKind(missing)).toBe("fileMissing");
+    expect(missing.message).toBe("file not found: /a.wav");
+    expect(missing).toBeInstanceOf(Error);
+    expect(errorKind(new Error("plain"))).toBeNull();
+  });
+});

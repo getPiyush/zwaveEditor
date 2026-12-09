@@ -11,8 +11,8 @@ pub struct InputDeviceInfo {
 }
 
 #[tauri::command]
-pub fn probe_input_device(source: Option<RecordingSource>) -> Result<InputDeviceInfo, String> {
-    let format = Recorder::probe(source.unwrap_or_default())?;
+pub fn probe_input_device(source: Option<RecordingSource>) -> Result<InputDeviceInfo, CommandError> {
+    let format = Recorder::probe(source.unwrap_or_default()).map_err(CommandError::device)?;
     Ok(InputDeviceInfo {
         sample_rate: format.sample_rate,
         channels: format.channel_count,
@@ -23,15 +23,16 @@ pub fn probe_input_device(source: Option<RecordingSource>) -> Result<InputDevice
 pub fn start_recording(
     recorder: State<Mutex<Recorder>>,
     source: Option<RecordingSource>,
-) -> Result<(), String> {
-    recorder.lock().unwrap().start(source.unwrap_or_default())
+) -> Result<(), CommandError> {
+    // Starting fails only on the device's account: missing, busy, or refused.
+    recorder.lock().unwrap().start(source.unwrap_or_default()).map_err(CommandError::device)
 }
 
 #[tauri::command]
 pub fn stop_recording(
     recorder: State<Mutex<Recorder>>,
     store: State<ClipStore>,
-) -> Result<ClipInfo, String> {
+) -> Result<ClipInfo, CommandError> {
     let audio = recorder.lock().unwrap().stop()?;
     let name = format!("Recording-{}", std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
@@ -39,7 +40,7 @@ pub fn stop_recording(
         .as_secs());
     let size = audio.channels.iter().map(|ch| ch.len()).sum::<usize>() as u64 * 4; // f32 = 4 bytes
     let id = store.insert(audio, name.clone(), format!("recording://{}", name), size);
-    store.with(id, |entry| clip_info(id, entry))
+    Ok(store.with(id, |entry| clip_info(id, entry))?)
 }
 
 /// A take saved as a file, ready for a pattern row to play.
@@ -53,7 +54,7 @@ pub struct RecordedSample {
 /// Ends a take and keeps it in the workspace as a sound for pattern rows, with
 /// the silence around it trimmed.
 #[tauri::command]
-pub async fn stop_recording_as_sample(app: AppHandle) -> Result<RecordedSample, String> {
+pub async fn stop_recording_as_sample(app: AppHandle) -> Result<RecordedSample, CommandError> {
     let audio = app.state::<Mutex<Recorder>>().lock().unwrap().stop()?;
     off_main(app, move |app| {
         let audio = recording::trim_silence(audio)?;

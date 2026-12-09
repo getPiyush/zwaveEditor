@@ -23,12 +23,12 @@ pub fn set_mix(
     tracks: Vec<TrackSetting>,
     store: State<ClipStore>,
     engine: State<AudioEngine>,
-) -> Result<(), String> {
+) -> Result<(), CommandError> {
     let mut resolved = Vec::with_capacity(tracks.len());
     for setting in tracks {
         let audio = store
             .audio(setting.clip_id)
-            .ok_or_else(|| format!("clip {} is not open", setting.clip_id))?;
+            .ok_or_else(|| crate::error::clip_not_open(setting.clip_id))?;
         resolved.push(
             Track::new(
                 audio,
@@ -80,7 +80,7 @@ pub fn transport_state(engine: State<AudioEngine>) -> TransportState {
 /// Plays a tune from the tunes folder: resuming it if it is the one already
 /// loaded, otherwise starting it from the top.
 #[tauri::command]
-pub async fn preview_play(app: AppHandle, name: String) -> Result<(), String> {
+pub async fn preview_play(app: AppHandle, name: String) -> Result<(), CommandError> {
     off_main(app, move |app| preview_play_blocking(name, &app.state(), &app.state())).await
 }
 
@@ -111,7 +111,7 @@ fn project_preview_key(project: &str, index: usize) -> String {
 /// Plays one track of a saved project in the preview player, as `preview_play`
 /// does a tune. Its preview name is `project_preview_key`.
 #[tauri::command]
-pub async fn preview_project_track(app: AppHandle, name: String, index: usize) -> Result<(), String> {
+pub async fn preview_project_track(app: AppHandle, name: String, index: usize) -> Result<(), CommandError> {
     off_main(app, move |app| preview_project_track_blocking(name, index, &app.state(), &app.state())).await
 }
 

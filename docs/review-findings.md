@@ -59,10 +59,16 @@ order to work in.
     only what the edit changed, found by comparing versions from both ends, so
     every edit benefits. Up to 100 steps per clip within 200 MB; undo and redo
     rebuild outside the store lock.
-- [ ] **A6. The Rust/TypeScript boundary is copied by hand.**
+- [x] **A6. The Rust/TypeScript boundary is copied by hand.**
   - Generate bindings with tauri-specta or ts-rs.
   - Typed error enum (`thiserror` + `Serialize`) instead of `String`.
   - Split `commands.rs` into `commands/{clips,edit,transport,project,beat,recording}.rs`.
+  - Done: ts-rs generates `src/bindings` (`npm run bindings`), which
+    `types.ts` re-exports; `api.ts` builds requests against them. Commands
+    fail with `CommandError { kind, message }` (`src-tauri/src/error.rs`, no
+    thiserror needed), raised in the UI as a `CommandError` (`src/lib/errors.ts`).
+    `commands/` has clips, editing, transport, exports, recordings, project, beat.
+    The `invoke` wrappers themselves are still hand-written.
 - [ ] **A7. Smaller items**
   - [ ] Settings live in both `localStorage` and Rust's `settings.json`; move them all to Rust.
   - [ ] CSP is off (`"csp": null`); set a strict one.

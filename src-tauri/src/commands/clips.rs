@@ -38,7 +38,7 @@ pub fn take_startup_files(startup: State<StartupFiles>) -> Vec<String> {
 }
 
 #[tauri::command]
-pub async fn import_audio(app: AppHandle, path: String, job: Option<u64>) -> Result<ClipInfo, String> {
+pub async fn import_audio(app: AppHandle, path: String, job: Option<u64>) -> Result<ClipInfo, CommandError> {
     let (progress, guard) = start_job(&app, job);
     off_main(app, move |app| {
         let _guard = guard;
@@ -60,7 +60,7 @@ pub async fn get_peaks(
     start_frame: usize,
     end_frame: usize,
     width: usize,
-) -> Result<PeakData, String> {
+) -> Result<PeakData, CommandError> {
     // Guard against a pathological width; the UI asks for roughly one bucket per pixel.
     let width = width.clamp(1, 8192);
 
@@ -68,7 +68,7 @@ pub async fn get_peaks(
         let audio = app
             .state::<ClipStore>()
             .audio(clip_id)
-            .ok_or_else(|| format!("clip {clip_id} is not open"))?;
+            .ok_or_else(|| crate::error::clip_not_open(clip_id))?;
         let total = audio.frame_count();
         let start = start_frame.min(total);
         let end = end_frame.clamp(start, total);
@@ -106,9 +106,9 @@ pub fn new_blank_clip(
     name: String,
     store: State<ClipStore>,
     clipboard: State<Clipboard>,
-) -> Result<ClipInfo, String> {
+) -> Result<ClipInfo, CommandError> {
     if !(seconds > 0.0) {
-        return Err("a blank track needs a length".to_string());
+        return Err("a blank track needs a length".into());
     }
     let (sample_rate, channels) = clipboard
         .0
@@ -123,12 +123,12 @@ pub fn new_blank_clip(
     let size = (audio.frame_count() * audio.channel_count() * 4) as u64;
     let name = if name.trim().is_empty() { "Blank".to_string() } else { name };
     let id = store.insert(audio, name.clone(), format!("blank://{name}"), size);
-    store.with(id, |entry| clip_info(id, entry))
+    Ok(store.with(id, |entry| clip_info(id, entry))?)
 }
 
 /// Opens what is on the clipboard as a new clip of its own.
 #[tauri::command]
-pub async fn new_clip_from_clipboard(app: AppHandle, name: String) -> Result<ClipInfo, String> {
+pub async fn new_clip_from_clipboard(app: AppHandle, name: String) -> Result<ClipInfo, CommandError> {
     off_main(app, move |app| {
         let copied = app
             .state::<Clipboard>()
@@ -147,10 +147,10 @@ pub async fn new_clip_from_clipboard(app: AppHandle, name: String) -> Result<Cli
 
 /// Gives a clip a new name, as typed on its track header.
 #[tauri::command]
-pub fn rename_clip(clip_id: u64, name: String, store: State<ClipStore>) -> Result<ClipInfo, String> {
+pub fn rename_clip(clip_id: u64, name: String, store: State<ClipStore>) -> Result<ClipInfo, CommandError> {
     let name = name.trim();
     if name.is_empty() {
-        return Err("give the track a name".to_string());
+        return Err("give the track a name".into());
     }
-    store.rename(clip_id, name.to_string(), |entry| clip_info(clip_id, entry))
+    Ok(store.rename(clip_id, name.to_string(), |entry| clip_info(clip_id, entry))?)
 }

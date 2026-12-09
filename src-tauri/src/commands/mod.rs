@@ -20,6 +20,7 @@ use crate::audio::analysis::{self, VocalAnalysis};
 use crate::audio::{decode, edit, export, peaks, voice, ClipEntry, ClipStore, Clipboard};
 use crate::audio::decode::DecodedAudio;
 use crate::audio::progress::{self, Progress};
+use crate::error::CommandError;
 use crate::workspace::{
     self, BeatTrack, ProjectStem, ProjectSummary, ProjectTrack, RecoveryInfo, RecoveryStem,
     RecoveryTrack, SavedPattern, StemToSave, TuneInfo, Workspace,
@@ -136,10 +137,11 @@ pub fn cancel_job(job: u64, jobs: State<Jobs>) {
 async fn off_main<T: Send + 'static>(
     app: AppHandle,
     work: impl FnOnce(&AppHandle) -> Result<T, String> + Send + 'static,
-) -> Result<T, String> {
-    tauri::async_runtime::spawn_blocking(move || work(&app))
+) -> Result<T, CommandError> {
+    // The work below fails with strings; they become typed errors here.
+    tauri::async_runtime::spawn_blocking(move || work(&app).map_err(CommandError::from))
         .await
-        .map_err(|e| format!("background task failed: {e}"))?
+        .map_err(|e| CommandError::from(format!("background task failed: {e}")))?
 }
 
 /// Applies an edit to a clip off the main thread. See `ClipStore::edit` for
@@ -148,7 +150,7 @@ async fn edit_clip(
     app: AppHandle,
     clip_id: u64,
     f: impl Fn(&DecodedAudio) -> Result<DecodedAudio, String> + Send + 'static,
-) -> Result<ClipInfo, String> {
+) -> Result<ClipInfo, CommandError> {
     off_main(app, move |app| {
         app.state::<ClipStore>().edit(clip_id, f, |entry| clip_info(clip_id, entry))
     })

@@ -10,7 +10,7 @@ pub async fn render_pattern(
     pattern: Pattern,
     name: String,
     job: Option<u64>,
-) -> Result<ClipInfo, String> {
+) -> Result<ClipInfo, CommandError> {
     let (progress, guard) = start_job(&app, job);
     off_main(app, move |app| {
         let _guard = guard;
@@ -26,7 +26,7 @@ pub async fn render_pattern(
 /// it is edited. Calling it again swaps the loop without restarting it.
 /// Starting the loop pauses the session, so the two don't play over each other.
 #[tauri::command]
-pub async fn preview_pattern(app: AppHandle, pattern: Pattern) -> Result<(), String> {
+pub async fn preview_pattern(app: AppHandle, pattern: Pattern) -> Result<(), CommandError> {
     off_main(app, move |app| {
         let audio = pattern::render(&pattern.truncated(pattern::PREVIEW_BARS))?;
         start_pattern_loop(&app.state(), audio);
@@ -52,7 +52,7 @@ pub fn stop_pattern_preview(engine: State<AudioEngine>) {
 /// Reads a vocal track for the beat generator: tempo, bar grid, accents, key,
 /// chords and phrasing. A long take takes a moment, so this stays off the UI thread.
 #[tauri::command]
-pub async fn analyze_vocal(app: AppHandle, clip_id: u64) -> Result<VocalAnalysis, String> {
+pub async fn analyze_vocal(app: AppHandle, clip_id: u64) -> Result<VocalAnalysis, CommandError> {
     off_main(app, move |app| {
         let audio = app.state::<ClipStore>().with(clip_id, |entry| entry.audio.clone())?;
         analysis::analyze(&audio)
@@ -82,7 +82,7 @@ pub async fn preview_beat_with_vocal(
     app: AppHandle,
     pattern: Pattern,
     vocal: Option<VocalPreview>,
-) -> Result<(), String> {
+) -> Result<(), CommandError> {
     off_main(app, move |app| {
         let mut audio = pattern::render(&pattern.truncated(pattern::PREVIEW_BARS))?;
         if let Some(vocal) = vocal {

@@ -46,7 +46,10 @@ pub fn decode_file(path: &Path) -> Result<DecodedAudio, String> {
 
 /// `decode_file`, reporting how far through the file it is, and stopping if cancelled.
 pub fn decode_file_with(path: &Path, progress: &Progress) -> Result<DecodedAudio, String> {
-    let file = File::open(path).map_err(|e| format!("could not open file: {e}"))?;
+    let file = File::open(path).map_err(|e| match e.kind() {
+        std::io::ErrorKind::NotFound => crate::error::file_missing(path),
+        _ => format!("could not open file: {e}"),
+    })?;
     let stream = MediaSourceStream::new(Box::new(file), Default::default());
 
     // The extension is only a hint; symphonia still probes the actual bytes.

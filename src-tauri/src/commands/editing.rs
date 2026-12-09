@@ -9,7 +9,7 @@ pub async fn delete_range(
     clip_id: u64,
     start_secs: f64,
     end_secs: f64,
-) -> Result<ClipInfo, String> {
+) -> Result<ClipInfo, CommandError> {
     edit_clip(app, clip_id, move |audio| {
         let (start, end) = edit::frame_range(audio, start_secs, end_secs);
         edit::delete_range(audio, start, end)
@@ -23,7 +23,7 @@ pub async fn crop_range(
     clip_id: u64,
     start_secs: f64,
     end_secs: f64,
-) -> Result<ClipInfo, String> {
+) -> Result<ClipInfo, CommandError> {
     edit_clip(app, clip_id, move |audio| {
         let (start, end) = edit::frame_range(audio, start_secs, end_secs);
         edit::crop_range(audio, start, end)
@@ -37,12 +37,12 @@ pub async fn copy_range(
     clip_id: u64,
     start_secs: f64,
     end_secs: f64,
-) -> Result<f64, String> {
+) -> Result<f64, CommandError> {
     off_main(app, move |app| {
         let audio = app
             .state::<ClipStore>()
             .audio(clip_id)
-            .ok_or_else(|| format!("clip {clip_id} is not open"))?;
+            .ok_or_else(|| crate::error::clip_not_open(clip_id))?;
         let (start, end) = edit::frame_range(&audio, start_secs, end_secs);
         let copied = edit::copy_range(&audio, start, end)?;
         let duration = copied.duration_secs();
@@ -61,7 +61,7 @@ pub async fn paste_range(
     start_secs: f64,
     end_secs: f64,
     silence_secs: f64,
-) -> Result<ClipInfo, String> {
+) -> Result<ClipInfo, CommandError> {
     let copied = app
         .state::<Clipboard>()
         .0
@@ -78,13 +78,13 @@ pub async fn paste_range(
 }
 
 #[tauri::command]
-pub fn undo_edit(clip_id: u64, store: State<ClipStore>) -> Result<ClipInfo, String> {
-    store.undo(clip_id, |entry| clip_info(clip_id, entry))
+pub fn undo_edit(clip_id: u64, store: State<ClipStore>) -> Result<ClipInfo, CommandError> {
+    Ok(store.undo(clip_id, |entry| clip_info(clip_id, entry))?)
 }
 
 #[tauri::command]
-pub fn redo_edit(clip_id: u64, store: State<ClipStore>) -> Result<ClipInfo, String> {
-    store.redo(clip_id, |entry| clip_info(clip_id, entry))
+pub fn redo_edit(clip_id: u64, store: State<ClipStore>) -> Result<ClipInfo, CommandError> {
+    Ok(store.redo(clip_id, |entry| clip_info(clip_id, entry))?)
 }
 
 #[tauri::command]
@@ -93,7 +93,7 @@ pub async fn reverse_range(
     clip_id: u64,
     start_secs: f64,
     end_secs: f64,
-) -> Result<ClipInfo, String> {
+) -> Result<ClipInfo, CommandError> {
     edit_clip(app, clip_id, move |audio| {
         let (start, end) = edit::frame_range(audio, start_secs, end_secs);
         edit::reverse_range(audio, start, end)
@@ -106,7 +106,7 @@ pub async fn invert_range(
     clip_id: u64,
     start_secs: f64,
     end_secs: f64,
-) -> Result<ClipInfo, String> {
+) -> Result<ClipInfo, CommandError> {
     edit_clip(app, clip_id, move |audio| {
         let (start, end) = edit::frame_range(audio, start_secs, end_secs);
         edit::invert_range(audio, start, end)
@@ -120,7 +120,7 @@ pub async fn repeat_range(
     start_secs: f64,
     end_secs: f64,
     count: u32,
-) -> Result<ClipInfo, String> {
+) -> Result<ClipInfo, CommandError> {
     edit_clip(app, clip_id, move |audio| {
         let (start, end) = edit::frame_range(audio, start_secs, end_secs);
         edit::repeat_range(audio, start, end, count)
@@ -135,7 +135,7 @@ pub async fn fill_range(
     fill_end_secs: f64,
     source_start_secs: f64,
     source_end_secs: f64,
-) -> Result<ClipInfo, String> {
+) -> Result<ClipInfo, CommandError> {
     edit_clip(app, clip_id, move |audio| {
         let (fill_start, fill_end) = edit::frame_range(audio, fill_start_secs, fill_end_secs);
         let (source_start, source_end) =
@@ -151,7 +151,7 @@ pub async fn adjust_volume(
     start_secs: f64,
     end_secs: f64,
     gain: f32,
-) -> Result<ClipInfo, String> {
+) -> Result<ClipInfo, CommandError> {
     edit_clip(app, clip_id, move |audio| {
         let (start, end) = edit::frame_range(audio, start_secs, end_secs);
         edit::adjust_volume(audio, start, end, gain)
@@ -164,7 +164,7 @@ pub async fn fade_in(
     clip_id: u64,
     start_secs: f64,
     end_secs: f64,
-) -> Result<ClipInfo, String> {
+) -> Result<ClipInfo, CommandError> {
     edit_clip(app, clip_id, move |audio| {
         let (start, end) = edit::frame_range(audio, start_secs, end_secs);
         edit::fade_in(audio, start, end)
@@ -177,7 +177,7 @@ pub async fn fade_out(
     clip_id: u64,
     start_secs: f64,
     end_secs: f64,
-) -> Result<ClipInfo, String> {
+) -> Result<ClipInfo, CommandError> {
     edit_clip(app, clip_id, move |audio| {
         let (start, end) = edit::frame_range(audio, start_secs, end_secs);
         edit::fade_out(audio, start, end)
@@ -191,7 +191,7 @@ pub async fn adjust_pitch(
     start_secs: f64,
     end_secs: f64,
     factor: f32,
-) -> Result<ClipInfo, String> {
+) -> Result<ClipInfo, CommandError> {
     edit_clip(app, clip_id, move |audio| {
         let (start, end) = edit::frame_range(audio, start_secs, end_secs);
         edit::adjust_pitch(audio, start, end, factor)
@@ -206,7 +206,7 @@ pub async fn enhance_voice(
     end_secs: f64,
     chain: voice::VoiceChain,
     job: Option<u64>,
-) -> Result<ClipInfo, String> {
+) -> Result<ClipInfo, CommandError> {
     let (progress, guard) = start_job(&app, job);
     let result = edit_clip(app, clip_id, move |audio| {
         let (start, end) = edit::frame_range(audio, start_secs, end_secs);
@@ -224,7 +224,7 @@ pub async fn adjust_time(
     start_secs: f64,
     end_secs: f64,
     factor: f32,
-) -> Result<ClipInfo, String> {
+) -> Result<ClipInfo, CommandError> {
     edit_clip(app, clip_id, move |audio| {
         let (start, end) = edit::frame_range(audio, start_secs, end_secs);
         edit::adjust_time(audio, start, end, factor)
@@ -239,7 +239,7 @@ pub async fn insert_audio_file(
     path: String,
     at_end: bool,
     job: Option<u64>,
-) -> Result<ClipInfo, String> {
+) -> Result<ClipInfo, CommandError> {
     let (progress, guard) = start_job(&app, job);
     off_main(app, move |app| {
         let _guard = guard;

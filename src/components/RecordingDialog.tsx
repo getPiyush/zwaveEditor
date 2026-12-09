@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import { cancelRecording, probeInputDevice, startRecording } from "../lib/api";
+import { errorKind } from "../lib/errors";
 import type { InputDeviceInfo, RecordingSource } from "../types";
 
 const SOURCE_KEY = "zwave.recordingSource";
@@ -8,6 +9,20 @@ const SOURCES: { value: RecordingSource; label: string; title: string }[] = [
   { value: "microphone", label: "Microphone", title: "The default input device" },
   { value: "system", label: "System audio", title: "Everything the computer plays" },
 ];
+
+/**
+ * What to show when the input device can't be used. A device failure gets a
+ * hint at what to check, which the bare message from the system rarely gives.
+ */
+function describeError(err: unknown, source: RecordingSource): string {
+  const message = err instanceof Error ? err.message : String(err);
+  if (errorKind(err) !== "device") return message;
+  const hint =
+    source === "system"
+      ? "Recording what the computer plays needs permission to capture system audio."
+      : "Check that a microphone is connected, that zwaveEditor may use it, and that no other app has it.";
+  return `${message}. ${hint}`;
+}
 
 function savedSource(): RecordingSource {
   try {
@@ -51,7 +66,7 @@ export function RecordingDialog({ title = "Record Audio", hint, onClose, onStop 
     setError(null);
     probeInputDevice(source)
       .then((info) => current && setDeviceInfo(info))
-      .catch((err) => current && setError(err instanceof Error ? err.message : String(err)));
+      .catch((err) => current && setError(describeError(err, source)));
     return () => {
       current = false;
     };
@@ -90,7 +105,7 @@ export function RecordingDialog({ title = "Record Audio", hint, onClose, onStop 
       setElapsed(0);
       setStarting(false);
     } catch (err) {
-      setError(err instanceof Error ? err.message : String(err));
+      setError(describeError(err, source));
       setStarting(false);
     }
   };

@@ -1,4 +1,4 @@
-import { invoke } from "@tauri-apps/api/core";
+import { invoke as tauriInvoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import { open, save } from "@tauri-apps/plugin-dialog";
@@ -9,9 +9,23 @@ import type { StemSetting } from "../bindings/StemSetting";
 import type { TrackSetting } from "../bindings/TrackSetting";
 import type { RecoveryInfo } from "../bindings/RecoveryInfo";
 import type { VoiceChain } from "../bindings/VoiceChain";
+import type { ErrorKind } from "../bindings/ErrorKind";
+import { CommandError, isErrorData } from "./errors";
 import { isRunningInTauri } from "./tauri";
 
-export type { MenuItemState, RecoveryInfo, VoiceChain };
+export type { ErrorKind, MenuItemState, RecoveryInfo, VoiceChain };
+export { CommandError, errorKind } from "./errors";
+
+/** Calls a Rust command; a failure rejects with a `CommandError`. */
+async function invoke<T>(command: string, args?: Record<string, unknown>): Promise<T> {
+  try {
+    return await tauriInvoke<T>(command, args);
+  } catch (err) {
+    if (isErrorData(err)) throw new CommandError(err.kind, err.message);
+    throw err;
+  }
+}
+
 
 import type {
   ClipInfo,

@@ -1,5 +1,6 @@
 pub mod audio;
 mod commands;
+pub mod error;
 mod menu;
 pub mod workspace;
 

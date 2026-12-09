@@ -108,7 +108,7 @@ impl ClipStore {
         let mut clips = self.clips.lock().unwrap();
         let entry = clips
             .get_mut(&id)
-            .ok_or_else(|| format!("clip {id} is not open"))?;
+            .ok_or_else(|| crate::error::clip_not_open(id))?;
         entry.name = name;
         Ok(then(entry))
     }
@@ -122,7 +122,7 @@ impl ClipStore {
         let clips = self.clips.lock().unwrap();
         let entry = clips
             .get(&id)
-            .ok_or_else(|| format!("clip {id} is not open"))?;
+            .ok_or_else(|| crate::error::clip_not_open(id))?;
         Ok(f(entry))
     }
 

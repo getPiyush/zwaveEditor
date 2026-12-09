@@ -11,7 +11,7 @@ pub async fn export_tracks(
     directory: String,
     format: ExportFormat,
     job: Option<u64>,
-) -> Result<Vec<String>, String> {
+) -> Result<Vec<String>, CommandError> {
     let (progress, guard) = start_job(&app, job);
     off_main(app, move |app| {
         let _guard = guard;
@@ -60,7 +60,7 @@ pub async fn export_master(
     format: ExportFormat,
     master: Option<MasterBus>,
     job: Option<u64>,
-) -> Result<String, String> {
+) -> Result<String, CommandError> {
     let (progress, guard) = start_job(&app, job);
     off_main(app, move |app| {
         let _guard = guard;
@@ -86,7 +86,7 @@ fn export_master_blocking(
         }
         let audio = store
             .audio(setting.clip_id)
-            .ok_or_else(|| format!("clip {} is not open", setting.clip_id))?;
+            .ok_or_else(|| crate::error::clip_not_open(setting.clip_id))?;
         // Render at the highest rate present, so nothing is downsampled.
         sample_rate = sample_rate.max(audio.sample_rate);
         sources.push((audio, setting.gain, start_offset(setting.offset_secs), setting.fx));
@@ -115,7 +115,7 @@ pub async fn render_mix(
     tracks: Vec<TrackSetting>,
     name: String,
     job: Option<u64>,
-) -> Result<ClipInfo, String> {
+) -> Result<ClipInfo, CommandError> {
     let (progress, guard) = start_job(&app, job);
     off_main(app, move |app| {
         let _guard = guard;
@@ -138,7 +138,7 @@ fn render_mix_blocking(
     for setting in tracks {
         let audio = store
             .audio(setting.clip_id)
-            .ok_or_else(|| format!("clip {} is not open", setting.clip_id))?;
+            .ok_or_else(|| crate::error::clip_not_open(setting.clip_id))?;
         // Mix at the highest rate present, so nothing is downsampled.
         sample_rate = sample_rate.max(audio.sample_rate);
         let gain = if setting.muted { 0.0 } else { setting.gain.clamp(0.0, 4.0) };
