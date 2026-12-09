@@ -38,6 +38,11 @@ order to work in.
   - Move session state into a store split by area: session, selection and
     clipboard, view, transport, beat, dialogs.
   - Pull shortcuts into a `useShortcuts` hook driven by one command table.
+  - Step 1 done: Zustand stores in `src/state/` (session, beat, editing, view,
+    transport, dialogs, plus project actions); `SHORTCUTS` table in
+    `src/state/shortcuts.ts`; `SessionScreen` is layout only, split into
+    `src/components/session/`; `App` mounts `AppServices`, the screen and the
+    beat overlays. Child components keep their props for now.
 - [ ] **A5. Undo is per clip and covers only audio edits.**
   - 12 full copies per clip (a 10-minute stereo clip can reach ~2.7 GB).
   - Gain, offset, mute, order, effects, stems and track removal can't be undone.

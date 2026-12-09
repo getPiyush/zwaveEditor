@@ -2,6 +2,8 @@ import { invoke } from "@tauri-apps/api/core";
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import { open, save } from "@tauri-apps/plugin-dialog";
 
+import { isRunningInTauri } from "./tauri";
+
 import type {
   ClipInfo,
   ExportFormat,
@@ -561,6 +563,8 @@ export function importBeats(path: string): Promise<ImportedBeats> {
  * it open. Returns a function that stops listening.
  */
 export function onWindowClose(mayClose: () => boolean): () => void {
+  // Outside Tauri there is no window to ask, and getCurrentWindow() throws.
+  if (!isRunningInTauri()) return () => {};
   let stopped = false;
   let unlisten: (() => void) | undefined;
   getCurrentWindow()
