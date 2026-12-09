@@ -3,7 +3,7 @@ import { EditBar } from "./session/EditBar";
 import { SessionDialogs } from "./session/SessionDialogs";
 import { SessionHeader } from "./session/SessionHeader";
 import { SessionMain } from "./session/SessionMain";
-import { SessionErrors, SessionTransport } from "./session/SessionTransport";
+import { SessionTransport } from "./session/SessionTransport";
 import { StatusBar } from "./session/StatusBar";
 import { StemBar } from "./session/StemBar";
 
@@ -18,7 +18,6 @@ export function SessionScreen() {
     <div className="session">
       <SessionHeader />
       <StemBar />
-      <SessionErrors />
       <SessionTransport />
       <EditBar />
       <SessionMain />

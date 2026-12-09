@@ -27,6 +27,12 @@ export interface SessionShape {
   stems: Stem[];
 }
 
+/** Which project the session is, and how it stood when last saved. */
+export interface ProjectState {
+  projectName: string | null;
+  savedSnapshot: string;
+}
+
 /** A change made in Rust to one clip: `steps` edits to its audio, or a rename. */
 export type ClipStep =
   | { kind: "audio"; clipId: number; steps: number }
@@ -41,6 +47,12 @@ export type Entry =
       /** Consecutive changes with the same key, close together, merge into one step. */
       key?: string;
       at: number;
+      /**
+       * For a change that also leaves the project (closing everything), which
+       * project it was, put back on undo. Other steps leave the name alone, so
+       * that undoing an edit after "Save as" doesn't undo the name.
+       */
+      project?: { before: ProjectState; after: ProjectState };
     }
   | ({ kind: "clip"; label: string } & { step: ClipStep })
   | {
@@ -96,7 +108,13 @@ function push(entry: Entry) {
 // ----- Recording -----
 
 /** Records a change to the session's tracks, patterns or stems. */
-export function recordSession(label: string, before: SessionShape, after: SessionShape, key?: string) {
+export function recordSession(
+  label: string,
+  before: SessionShape,
+  after: SessionShape,
+  key?: string,
+  project?: { before: ProjectState; after: ProjectState },
+) {
   if (sameShape(before, after)) return;
   const now = performance.now();
   const top = last(get().undo);
@@ -104,7 +122,12 @@ export function recordSession(label: string, before: SessionShape, after: Sessio
     set({ undo: [...get().undo.slice(0, -1), { ...top, after, at: now }] });
     return;
   }
-  push({ kind: "session", label, before, after, key, at: now });
+  push({ kind: "session", label, before, after, key, at: now, project });
+}
+
+/** The step ⌘Z would undo now, if any. */
+export function latestStep(): Entry | undefined {
+  return last(get().undo);
 }
 
 /** Records `steps` edits Rust just made to a clip's audio. */
@@ -191,6 +214,7 @@ function setShape(shape: SessionShape) {
 async function apply(entry: Entry, direction: "undo" | "redo") {
   if (entry.kind === "session") {
     setShape(direction === "undo" ? entry.before : entry.after);
+    if (entry.project) useSession.setState(direction === "undo" ? entry.project.before : entry.project.after);
   } else if (entry.kind === "clip") {
     replaceClip(await applyStep(entry.step, direction));
   } else {

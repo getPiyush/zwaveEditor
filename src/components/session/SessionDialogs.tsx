@@ -2,7 +2,7 @@ import { stopRecording } from "../../lib/api";
 import { nextStemName, stemsUsedBy } from "../../lib/stem";
 import { xToTime } from "../../lib/waveform";
 import { useBeatSettings, usePatternDraftOpen } from "../../state/beat";
-import { hide, setProjectDialog, setRemovingClipId, useDialogs } from "../../state/dialogs";
+import { hide, setProjectDialog, useDialogs } from "../../state/dialogs";
 import {
   addFromProject,
   addTrack,
@@ -14,7 +14,6 @@ import {
 } from "../../state/editing";
 import {
   changeWorkspace,
-  confirmCloseAll,
   closeWithoutSaving,
   confirmClose,
   discardRecovery,
@@ -29,7 +28,6 @@ import {
   browseForFiles,
   clipEdited,
   openPaths,
-  removeTrack,
   snapshotOf,
   useDuration,
   useHasUnsavedWork,
@@ -63,8 +61,6 @@ export function SessionDialogs() {
       <AdjustWave />
       <RecoveryPrompt />
       <ClosePrompt />
-      <RemoveTrackPrompt />
-      <CloseAllPrompt />
     </>
   );
 }
@@ -290,52 +286,6 @@ function ClosePrompt() {
       onSecondary={closeWithoutSaving}
       onConfirm={confirmClose}
       onCancel={() => hide("closePrompt")}
-    />
-  );
-}
-
-function RemoveTrackPrompt() {
-  const clipId = useDialogs((s) => s.removingClipId);
-  const track = useSession((s) => s.tracks.find((t) => t.clip.id === clipId));
-  const stemSize = useSession((s) => s.stems.find((stem) => stem.id === track?.stemId)?.tracks.length ?? 0);
-  if (!track) return null;
-  return (
-    <ConfirmDialog
-      title="Delete this track?"
-      message={`"${track.clip.name}" and any edits made to it will be removed from the session. This cannot be undone.${
-        track.patternId ? " Its pattern stays in the Patterns menu." : ""
-      }${track.stemId ? ` It is a stem, so the ${stemSize} tracks inside it go too.` : ""}`}
-      confirmText="Delete track"
-      cancelText="Keep track"
-      isDangerous={true}
-      clearBackdrop={true}
-      onConfirm={() => {
-        setRemovingClipId(null);
-        removeTrack(track.clip.id);
-      }}
-      onCancel={() => setRemovingClipId(null)}
-    />
-  );
-}
-
-function CloseAllPrompt() {
-  const open = useDialogs((s) => s.confirmCloseAll);
-  const trackCount = useSession((s) => s.tracks.length);
-  const patternCount = useSession((s) => s.patterns.length);
-  if (!open) return null;
-  return (
-    <ConfirmDialog
-      title="Close all tracks?"
-      message={`You have ${trackCount} track${trackCount !== 1 ? "s" : ""} open. This will close all of them${
-        patternCount > 0
-          ? ` and clear the ${patternCount} pattern${patternCount !== 1 ? "s" : ""} in this project, unless saved`
-          : ""
-      }. This action cannot be undone.`}
-      confirmText="Close all"
-      cancelText="Keep open"
-      isDangerous={true}
-      onConfirm={confirmCloseAll}
-      onCancel={() => hide("confirmCloseAll")}
     />
   );
 }

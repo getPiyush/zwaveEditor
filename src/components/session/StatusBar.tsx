@@ -1,5 +1,4 @@
 import { formatTime } from "../../lib/format";
-import { useDialogs } from "../../state/dialogs";
 import { useEditing } from "../../state/editing";
 import { playhead } from "../../state/transport";
 import { useView } from "../../state/view";
@@ -9,7 +8,6 @@ import { PlayheadText } from "../PlayheadText";
 export function StatusBar() {
   const hoverTime = useView((s) => s.hoverTime);
   const selection = useEditing((s) => s.selection);
-  const notice = useDialogs((s) => s.notice);
 
   return (
     <footer className="statusbar">
@@ -25,11 +23,6 @@ export function StatusBar() {
         <span className="statusbar__label">Selection</span>
         {selection ? formatTime(selection.end - selection.start) : "—"}
       </span>
-      {notice && (
-        <span className="statusbar__notice" role="status">
-          {notice}
-        </span>
-      )}
       <span className="statusbar__hint">
         drag or click + ←/→ to select · ⌘/Ctrl + C / X / V copy, cut, paste · ⌘/Ctrl + drag move track ·
         space play/pause · ⌘/Ctrl + scroll zoom · shift + scroll pan

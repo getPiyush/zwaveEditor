@@ -1,6 +1,6 @@
 import { openBeatGenerator, openNewPattern, openPatternFor, useBeatSettings } from "../../state/beat";
-import { setRemovingClipId, show, useDialogs } from "../../state/dialogs";
-import { resetArrowSelect, setActiveClipId, setSelection, useEditing } from "../../state/editing";
+import { show } from "../../state/dialogs";
+import { deleteTrack, resetArrowSelect, setActiveClipId, setSelection, useEditing } from "../../state/editing";
 import {
   browseForFiles,
   changeTrack,
@@ -39,7 +39,6 @@ export function SessionMain() {
   const tuneDrop = useView((s) => s.tuneDrop);
   const selection = useEditing((s) => s.selection);
   const activeClipId = useEditing((s) => s.activeClipId);
-  const removingClipId = useDialogs((s) => s.removingClipId);
   const transport = useTransport((s) => s.state);
 
   if (tracks.length === 0) {
@@ -67,8 +66,7 @@ export function SessionMain() {
           onViewChange={changeView}
           onSeek={seek}
           onTrackChange={changeTrack}
-          onTrackRemove={setRemovingClipId}
-          removingClipId={removingClipId}
+          onTrackRemove={deleteTrack}
           onTrackRename={renameTrack}
           onHoverTimeChange={setHoverTime}
           selection={selection}

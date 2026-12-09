@@ -542,20 +542,6 @@ button:disabled {
   box-shadow: inset 2px 0 0 var(--accent);
 }
 
-.track--removing {
-  position: relative;
-}
-
-.track--removing::after {
-  content: "";
-  position: absolute;
-  inset: 0;
-  z-index: 6;
-  border: 2px solid var(--danger);
-  background: rgba(255, 107, 107, 0.22);
-  pointer-events: none;
-}
-
 .track__header {
   display: flex;
   flex-direction: column;
@@ -976,10 +962,6 @@ button:disabled {
 .statusbar__label {
   margin-right: 6px;
   color: var(--text-dim);
-}
-
-.statusbar__notice {
-  color: var(--accent-soft);
 }
 
 .statusbar__hint {
@@ -2797,4 +2779,89 @@ button:disabled {
 
 .stem-dialog__buttons {
   gap: 8px;
+}
+
+/* ----- Toasts ----- */
+
+.toaster {
+  position: fixed;
+  right: 16px;
+  /* Clear of the status bar. */
+  bottom: 48px;
+  z-index: 900;
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+  gap: 8px;
+  max-width: min(440px, calc(100vw - 32px));
+  pointer-events: none;
+}
+
+.toast {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 8px 8px 8px 14px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  background: var(--surface-raised);
+  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.4);
+  color: var(--text);
+  font-size: 13px;
+  pointer-events: auto;
+  animation: toast-in 160ms ease-out;
+}
+
+.toast--error {
+  border-color: rgba(255, 107, 107, 0.5);
+  box-shadow: inset 3px 0 0 var(--danger), 0 8px 24px rgba(0, 0, 0, 0.4);
+}
+
+.toast__message {
+  flex: 1;
+  overflow-wrap: anywhere;
+}
+
+.toast__action {
+  flex-shrink: 0;
+  padding: 4px 10px;
+  border: 1px solid var(--accent);
+  border-radius: 6px;
+  background: transparent;
+  color: var(--accent-soft);
+  font-size: 12px;
+  font-weight: 600;
+}
+
+.toast__action:hover {
+  background: rgba(61, 139, 253, 0.14);
+}
+
+.toast__close {
+  flex-shrink: 0;
+  width: 24px;
+  height: 24px;
+  padding: 0;
+  border: none;
+  background: transparent;
+  color: var(--text-dim);
+  font-size: 16px;
+  line-height: 1;
+}
+
+.toast__close:hover {
+  color: var(--text);
+}
+
+@keyframes toast-in {
+  from {
+    opacity: 0;
+    transform: translateY(6px);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .toast {
+    animation: none;
+  }
 }

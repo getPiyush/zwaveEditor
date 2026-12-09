@@ -18,6 +18,7 @@ import {
   useInsideStem,
   useSession,
 } from "./session";
+import { dismissSource, toast } from "./toasts";
 import { startTransport } from "./transport";
 import { followPlayheadWhilePlaying, refitOnGrowth } from "./view";
 
@@ -47,6 +48,7 @@ function useAppSetup() {
       loadWorkspace(),
       guardWindowClose(),
       listenForFileDrops(),
+      showErrorsAsToasts(),
     ];
     return () => cleanups.forEach((cleanup) => cleanup());
   }, []);
@@ -82,6 +84,24 @@ function useSessionAutosave() {
     hasUnsavedWork,
     enabled: recovery === null && !insideStem,
   });
+}
+
+/**
+ * The session's and the save dialog's errors show as toasts. An action that
+ * succeeds clears its error, which takes the toast back too. Returns a cleanup.
+ */
+function showErrorsAsToasts(): () => void {
+  const mirror = (source: string, error: string | null, previous: string | null) => {
+    if (error === previous) return;
+    if (error) toast(error, { kind: "error", source });
+    else dismissSource(source);
+  };
+  const stopSession = useSession.subscribe((s, prev) => mirror("session", s.error, prev.error));
+  const stopDialogs = useDialogs.subscribe((s, prev) => mirror("save", s.saveError, prev.saveError));
+  return () => {
+    stopSession();
+    stopDialogs();
+  };
 }
 
 /**

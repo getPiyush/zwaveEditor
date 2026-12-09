@@ -1,6 +1,6 @@
 import { useEffect } from "react";
 
-import { hide, recoveryPromptOpen, setRemovingClipId, show, useDialogs } from "./dialogs";
+import { hide, recoveryPromptOpen, show, useDialogs } from "./dialogs";
 import {
   applyEdit,
   arrowSelect,
@@ -110,13 +110,8 @@ export const SHORTCUTS: Shortcut[] = [
  */
 function handledByPrompt(event: KeyboardEvent): boolean {
   if (recoveryPromptOpen()) return true;
-  const { closePrompt, removingClipId } = useDialogs.getState();
-  if (closePrompt) {
+  if (useDialogs.getState().closePrompt) {
     if (event.key === "Escape") hide("closePrompt");
-    return true;
-  }
-  if (removingClipId !== null) {
-    if (event.key === "Escape") setRemovingClipId(null);
     return true;
   }
   return false;

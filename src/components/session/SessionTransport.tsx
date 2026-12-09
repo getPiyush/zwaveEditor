@@ -1,21 +1,9 @@
 import { hide, show, useDialogs } from "../../state/dialogs";
 import { stopPlayback, togglePlay } from "../../state/playback";
-import { useDuration, useSession } from "../../state/session";
+import { useDuration } from "../../state/session";
 import { playhead, useTransport } from "../../state/transport";
 import { fitAll, zoomBy } from "../../state/view";
 import { TransportBar } from "../TransportBar";
-
-/** The session's and the save dialog's errors, one line each. */
-export function SessionErrors() {
-  const error = useSession((s) => s.error);
-  const saveError = useDialogs((s) => s.saveError);
-  return (
-    <>
-      {error && <p className="session__error">{error}</p>}
-      {saveError && <p className="session__error">{saveError}</p>}
-    </>
-  );
-}
 
 /** The transport and zoom panels the menu opens under the header. */
 export function SessionTransport() {

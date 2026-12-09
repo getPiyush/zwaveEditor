@@ -71,8 +71,6 @@ interface Props {
   onSeek: (seconds: number) => void;
   onTrackChange: (clipId: number, changes: Partial<Track>) => void;
   onTrackRemove: (clipId: number) => void;
-  /** The track waiting on the delete confirmation, shown highlighted. */
-  removingClipId: number | null;
   onTrackRename: (clipId: number, name: string) => void;
   onHoverTimeChange: (seconds: number | null) => void;
   selection: Selection | null;
@@ -105,7 +103,6 @@ export function Timeline({
   onSeek,
   onTrackChange,
   onTrackRemove,
-  removingClipId,
   onTrackRename,
   onHoverTimeChange,
   selection,
@@ -432,9 +429,9 @@ export function Timeline({
           return (
             <div
               key={track.clip.id}
-              className={`track${track.clip.id === activeClipId ? " track--active" : ""}${
-                track.clip.id === removingClipId ? " track--removing" : ""
-              }${reorder.itemClass(index)}`}
+              className={`track${track.clip.id === activeClipId ? " track--active" : ""}${reorder.itemClass(
+                index,
+              )}`}
               style={{ height: TRACK_HEIGHT }}
               data-clip-id={track.clip.id}
             >

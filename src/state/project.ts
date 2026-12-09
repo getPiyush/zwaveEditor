@@ -14,7 +14,7 @@ import {
 import type { OpenedProject, WorkspaceInfo } from "../types";
 import { patternDraftOpen } from "./beat";
 import { notify, setProjectDialog, setSaveError, show, useDialogs } from "./dialogs";
-import { resetEditing } from "./editing";
+import { resetEditing, toastWithUndo } from "./editing";
 import {
   canSave,
   closeAll,
@@ -91,10 +91,18 @@ export function importedBeats(beats: OpenedProject & { name: string }) {
   resetEditing();
 }
 
-/** The close-all prompt was confirmed. */
-export function confirmCloseAll() {
-  show("confirmCloseAll", false);
+/** Closes every track and pattern at once, with Undo on the toast rather than a prompt first. */
+export function closeEverything() {
+  const { tracks, patterns } = useSession.getState();
+  if (tracks.length === 0 && patterns.length === 0) return;
   closeAll();
+  const what = [
+    tracks.length > 0 && `${tracks.length} track${tracks.length === 1 ? "" : "s"}`,
+    patterns.length > 0 && `${patterns.length} pattern${patterns.length === 1 ? "" : "s"}`,
+  ]
+    .filter(Boolean)
+    .join(" and ");
+  toastWithUndo(`Closed ${what}`);
 }
 
 /** Asks the backend for an autosave left by an earlier run. */

@@ -5,7 +5,7 @@ import { setProjectDialog, show, toggle, useDialogs } from "../../state/dialogs"
 import { redo, undo } from "../../state/editing";
 import { useRedoLabel, useUndoLabel } from "../../state/history";
 import { togglePlay, stopPlayback } from "../../state/playback";
-import { quickSave } from "../../state/project";
+import { closeEverything, quickSave } from "../../state/project";
 import { useCanSave, useDuration, useInsideStem, useSession } from "../../state/session";
 import { shortcutLabel } from "../../state/shortcuts";
 import { playhead, useTransport } from "../../state/transport";
@@ -126,7 +126,7 @@ export function SessionHeader() {
           [
             {
               label: "Close all",
-              onSelect: () => show("confirmCloseAll"),
+              onSelect: closeEverything,
               disabled: insideStem || (trackCount === 0 && patterns.length === 0),
               title: insideStem ? "Go back to the session to close it" : undefined,
               isDangerous: true,

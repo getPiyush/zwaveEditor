@@ -419,12 +419,18 @@ export async function addNewTrack(source: NewTrackSource, offset: number): Promi
 // ----- The whole session -----
 
 /**
- * Empties the session, this level and every level above, and forgets undo.
- * Every clip it held closes, since nothing refers to it any more.
+ * Empties the session, as one undo step that also puts back which project it
+ * was. Its clips close once undo no longer needs them. Only offered at the
+ * session's top level.
  */
 export function closeAll() {
-  clearHistory();
+  const before = get();
+  const project = { projectName: before.projectName, savedSnapshot: before.savedSnapshot };
   set({ tracks: [], patterns: [], stems: [], stemTrail: [], error: null, projectName: null });
+  recordSession("Close all", shapeOf(before), shapeOf(get()), undefined, {
+    before: project,
+    after: { projectName: null, savedSnapshot: before.savedSnapshot },
+  });
 }
 
 /** Swaps the whole session for an opened project's tracks, patterns and stems. Undo starts afresh. */

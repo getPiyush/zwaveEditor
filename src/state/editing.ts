@@ -14,10 +14,12 @@ import {
   makeStem as makeStemInSession,
   openPaths,
   pasteInto,
+  removeTrack,
   setError,
   useSession,
 } from "./session";
-import { redo as redoInHistory, undo as undoInHistory } from "./history";
+import { latestStep, redo as redoInHistory, undo as undoInHistory } from "./history";
+import { toast } from "./toasts";
 import { playhead, seek, seekUnclamped } from "./transport";
 import { useView } from "./view";
 
@@ -177,6 +179,23 @@ async function step(run: () => Promise<string | null>) {
 
 /** ⌘Z. */
 export const undo = () => step(undoInHistory);
+
+/** Offers to undo the step just taken, for as long as it is the latest one. */
+export function toastWithUndo(message: string) {
+  const entry = latestStep();
+  toast(message, { action: entry && { label: "Undo", run: () => void undo(), entry }, durationMs: 8000 });
+}
+
+/**
+ * Deletes a track straight away, with Undo on the toast that says so, rather
+ * than asking first.
+ */
+export function deleteTrack(clipId: number) {
+  const track = trackById(clipId);
+  if (!track) return;
+  removeTrack(clipId);
+  toastWithUndo(`Deleted "${track.clip.name}"${track.stemId ? " and the tracks inside it" : ""}`);
+}
 /** ⌘⇧Z. */
 export const redo = () => step(redoInHistory);
 

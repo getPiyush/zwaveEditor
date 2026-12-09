@@ -87,8 +87,9 @@ order to work in.
 - [ ] **U4. Less clutter around editing**
   - [ ] Edit bar: keep Copy, Cut, Paste, Delete, Crop as icons; move Repeat,
     Adjust and effects into a right-click menu.
-  - [ ] Dismissable toasts instead of `session__error`; "Track removed · Undo"
-    instead of confirm dialogs.
+  - [x] Dismissable toasts instead of `session__error`; "Track removed · Undo"
+    instead of confirm dialogs. (`src/state/toasts.ts`, `Toaster.tsx`. Delete
+    track and Close all no longer ask; Close all is now an undoable step.)
   - [ ] Show the empty edit-bar hint only until the first selection.
 - [ ] **U5. Make hidden gestures visible**
   - [ ] Cursor changes while a modifier is held, hover hint, "?" shortcut sheet.

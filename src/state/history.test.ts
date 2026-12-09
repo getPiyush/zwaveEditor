@@ -137,15 +137,35 @@ describe("session-wide undo", () => {
     stop();
   });
 
-  it("closing everything forgets undo and closes every clip", async () => {
+  it("closing everything is one step that undo reverses, project name included", async () => {
     const stop = collectClips();
     await flush();
+    useSession.setState({ projectName: "Song" });
     changeTrack(1, { gain: 0.5 });
     closeAll();
     await flush();
-    expect(useHistory.getState().undo).toEqual([]);
+    expect(tracks()).toEqual([]);
+    expect(useSession.getState().projectName).toBeNull();
+    expect(api.closeClip).not.toHaveBeenCalled();
+
+    await undo();
+    expect(tracks().map((t) => t.clip.id)).toEqual([1, 2]);
+    expect(tracks()[0].gain).toBe(0.5);
+    expect(useSession.getState().projectName).toBe("Song");
+
+    // Once nothing can bring them back, the clips close.
+    await redo();
+    clearHistory();
+    await flush();
     expect(api.closeClip.mock.calls.map(([id]) => id).sort()).toEqual([1, 2]);
     stop();
+  });
+
+  it("leaves the project name alone when undoing an ordinary edit", async () => {
+    changeTrack(1, { gain: 0.5 });
+    useSession.setState({ projectName: "Saved as later" });
+    await undo();
+    expect(useSession.getState().projectName).toBe("Saved as later");
   });
 
   it("stops at an edit Rust can no longer undo, and says so", async () => {

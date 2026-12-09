@@ -1,5 +1,6 @@
 import { BeatOverlays } from "./components/BeatOverlays";
 import { SessionScreen } from "./components/SessionScreen";
+import { Toaster } from "./components/Toaster";
 import { AppServices } from "./state/setup";
 
 /**
@@ -12,6 +13,7 @@ export default function App() {
       <AppServices />
       <SessionScreen />
       <BeatOverlays />
+      <Toaster />
     </>
   );
 }
