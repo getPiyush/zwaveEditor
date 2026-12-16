@@ -81,14 +81,28 @@ export function RecordingDialog({ title = "Record Audio", hint, onClose, onStop 
     }
   };
 
+  // When the take started, by the wall clock. The time shown is worked out
+  // from this, not counted up tick by tick: a minimized or hidden window
+  // throttles or pauses timers, and a tick counter would then fall behind
+  // the recording, which keeps going.
+  const startedAt = useRef(0);
+
   useEffect(() => {
     if (!recording) return;
 
-    const timer = window.setInterval(() => {
-      setElapsed((e) => e + 0.1);
-    }, 100);
+    const update = () => setElapsed((Date.now() - startedAt.current) / 1000);
+    update();
+    const timer = window.setInterval(update, 100);
+    // Catch up at once when the window is shown again, without waiting
+    // for the next (possibly throttled) tick.
+    document.addEventListener("visibilitychange", update);
+    window.addEventListener("focus", update);
 
-    return () => clearInterval(timer);
+    return () => {
+      clearInterval(timer);
+      document.removeEventListener("visibilitychange", update);
+      window.removeEventListener("focus", update);
+    };
   }, [recording]);
 
   const handleStart = async () => {
@@ -101,8 +115,9 @@ export function RecordingDialog({ title = "Record Audio", hint, onClose, onStop 
         return;
       }
       inTake.current = true;
-      setRecording(true);
+      startedAt.current = Date.now();
       setElapsed(0);
+      setRecording(true);
       setStarting(false);
     } catch (err) {
       setError(describeError(err, source));
