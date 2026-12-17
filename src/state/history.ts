@@ -1,7 +1,7 @@
 import { create } from "zustand";
 
 import { closeClip, redoEdit, renameClip, undoEdit } from "../lib/api";
-import type { ClipInfo, SavedPattern, Stem, Track } from "../types";
+import type { ClipInfo, Marker, SavedPattern, Stem, Track } from "../types";
 import { useSession } from "./session";
 
 /**
@@ -25,6 +25,8 @@ export interface SessionShape {
   tracks: Track[];
   patterns: SavedPattern[];
   stems: Stem[];
+  /** The song's section markers. */
+  markers: Marker[];
 }
 
 /** Which project the session is, and how it stood when last saved. */
@@ -89,11 +91,11 @@ const get = useHistory.getState;
 const set = useHistory.setState;
 
 export function shapeOf(state: SessionShape): SessionShape {
-  return { tracks: state.tracks, patterns: state.patterns, stems: state.stems };
+  return { tracks: state.tracks, patterns: state.patterns, stems: state.stems, markers: state.markers };
 }
 
 function sameShape(a: SessionShape, b: SessionShape): boolean {
-  return a.tracks === b.tracks && a.patterns === b.patterns && a.stems === b.stems;
+  return a.tracks === b.tracks && a.patterns === b.patterns && a.stems === b.stems && a.markers === b.markers;
 }
 
 function last<T>(list: T[]): T | undefined {

@@ -26,6 +26,7 @@ import {
 } from "../lib/api";
 import { floorToBar, newPatternId, samePattern } from "../lib/beat";
 import { setFxTempo } from "../lib/fx";
+import { nextMarkerName } from "../lib/markers";
 import { transitionStart, type TransitionChoice } from "../lib/transition";
 import { mixKey, newStemId, stemFamily, stemsUsedBy } from "../lib/stem";
 import { moveItem } from "../lib/useReorder";
@@ -33,6 +34,7 @@ import { trackEnd } from "../lib/waveform";
 import type {
   BeatTrack,
   ClipInfo,
+  Marker,
   NewTrackSource,
   Pattern,
   ProjectItem,
@@ -76,6 +78,8 @@ interface SessionState {
   stems: Stem[];
   /** The stems opened, outermost first. Empty at the session's top level. */
   stemTrail: StemLevel[];
+  /** Where the song's sections start (Intro, Build, Drop…), in time order. */
+  markers: Marker[];
   /** A stem is being mixed down. */
   mixingStem: boolean;
   /** The file being imported right now, if any. */
@@ -90,7 +94,7 @@ interface SessionState {
 }
 
 /** Everything a saved project records, to tell whether the session has moved on from it. */
-export function sessionSnapshot(tracks: Track[], patterns: SavedPattern[], stems: Stem[]): string {
+export function sessionSnapshot(tracks: Track[], patterns: SavedPattern[], stems: Stem[], markers: Marker[] = []): string {
   const staged = (list: Track[]) =>
     list.map((track) => [
       track.clip.id,
@@ -109,6 +113,7 @@ export function sessionSnapshot(tracks: Track[], patterns: SavedPattern[], stems
     staged(tracks),
     patterns,
     stemsUsedBy(tracks, stems).map((stem) => [stem.id, staged(stem.tracks)]),
+    markers,
   ]);
 }
 
@@ -119,6 +124,7 @@ export const useSession = create<SessionState>(() => ({
   patterns: [],
   stems: [],
   stemTrail: [],
+  markers: [],
   mixingStem: false,
   importing: null,
   isDragging: false,
@@ -139,16 +145,27 @@ export function sessionDuration(tracks: Track[]): number {
 
 // The snapshot is a JSON string of the whole session, so it is worth not
 // rebuilding for every component that asks. Kept for the last inputs seen.
-let snapshotCache: { tracks: Track[]; patterns: SavedPattern[]; stems: Stem[]; value: string } | null =
-  null;
+let snapshotCache: {
+  tracks: Track[];
+  patterns: SavedPattern[];
+  stems: Stem[];
+  markers: Marker[];
+  value: string;
+} | null = null;
 
-export function snapshotOf(state: Pick<SessionState, "tracks" | "patterns" | "stems">): string {
+export function snapshotOf(state: Pick<SessionState, "tracks" | "patterns" | "stems" | "markers">): string {
   const c = snapshotCache;
-  if (c && c.tracks === state.tracks && c.patterns === state.patterns && c.stems === state.stems) {
+  if (
+    c &&
+    c.tracks === state.tracks &&
+    c.patterns === state.patterns &&
+    c.stems === state.stems &&
+    c.markers === state.markers
+  ) {
     return c.value;
   }
-  const value = sessionSnapshot(state.tracks, state.patterns, state.stems);
-  snapshotCache = { tracks: state.tracks, patterns: state.patterns, stems: state.stems, value };
+  const value = sessionSnapshot(state.tracks, state.patterns, state.stems, state.markers);
+  snapshotCache = { tracks: state.tracks, patterns: state.patterns, stems: state.stems, markers: state.markers, value };
   return value;
 }
 
@@ -454,7 +471,7 @@ export async function addNewTrack(source: NewTrackSource, offset: number): Promi
 export function closeAll() {
   const before = get();
   const project = { projectName: before.projectName, savedSnapshot: before.savedSnapshot };
-  set({ tracks: [], patterns: [], stems: [], stemTrail: [], error: null, projectName: null });
+  set({ tracks: [], patterns: [], stems: [], stemTrail: [], markers: [], error: null, projectName: null });
   recordSession("Close all", shapeOf(before), shapeOf(get()), undefined, {
     before: project,
     after: { projectName: null, savedSnapshot: before.savedSnapshot },
@@ -466,6 +483,7 @@ export interface SessionContents {
   tracks: Track[];
   patterns: SavedPattern[];
   stems?: Stem[];
+  markers?: Marker[];
 }
 
 /** Swaps the whole session for an opened project's tracks, patterns and stems. Undo starts afresh. */
@@ -476,6 +494,7 @@ export function replaceSession(opened: SessionContents) {
     patterns: opened.patterns,
     stems: opened.stems ?? [],
     stemTrail: [],
+    markers: opened.markers ?? [],
     error: null,
   });
 }
@@ -571,6 +590,50 @@ export async function duplicateBeat(clipId: number): Promise<number | null> {
     fail(err);
     return null;
   }
+}
+
+// ----- Section markers -----
+
+/** Markers in time order, so each section runs to the next one. */
+function sortedMarkers(markers: Marker[]): Marker[] {
+  return [...markers].sort((a, b) => a.startSecs - b.startSecs);
+}
+
+let markerCount = 0;
+
+/** Adds a section marker at `startSecs`. Returns its id. */
+export function addMarker(name: string, startSecs: number): string {
+  const id = `m${Date.now().toString(36)}${(markerCount += 1)}`;
+  commit("Add marker", { markers: sortedMarkers([...get().markers, { id, name, startSecs: Math.max(0, startSecs) }]) });
+  return id;
+}
+
+/** Changes a marker's name or start. A drag's moves merge into one undo step. */
+export function changeMarker(id: string, changes: Partial<Pick<Marker, "name" | "startSecs">>) {
+  const label = changes.name !== undefined ? "Rename marker" : "Move marker";
+  commit(
+    label,
+    {
+      markers: sortedMarkers(
+        get().markers.map((m) =>
+          m.id === id ? { ...m, ...changes, startSecs: Math.max(0, changes.startSecs ?? m.startSecs) } : m,
+        ),
+      ),
+    },
+    `marker:${id}:${Object.keys(changes).sort().join(",")}`,
+  );
+}
+
+/** Adds a marker at the playhead (its bar, in beat mode), named as the next section of a song. */
+export async function addMarkerAtPlayhead(): Promise<string> {
+  const at = await playheadNow();
+  const { mode, beat } = useBeat.getState();
+  const start = mode === "beat" ? floorToBar(at, beat.bpm) : at;
+  return addMarker(nextMarkerName(get().markers), start);
+}
+
+export function removeMarker(id: string) {
+  commit("Delete marker", { markers: get().markers.filter((m) => m.id !== id) });
 }
 
 /**

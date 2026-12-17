@@ -110,6 +110,7 @@ function Project() {
   const tracks = useSession((s) => s.tracks);
   const patterns = useSession((s) => s.patterns);
   const stems = useSession((s) => s.stems);
+  const markers = useSession((s) => s.markers);
   const projectName = useSession((s) => s.projectName);
   if (!mode) return null;
   return (
@@ -118,10 +119,11 @@ function Project() {
       tracks={tracks}
       patterns={patterns}
       stems={stemsUsedBy(tracks, stems)}
+      markers={markers}
       currentName={projectName}
       workspace={workspace}
       onWorkspaceChange={changeWorkspace}
-      onSaved={(name) => savedAs(name, snapshotOf({ tracks, patterns, stems }))}
+      onSaved={(name) => savedAs(name, snapshotOf({ tracks, patterns, stems, markers }))}
       onOpened={openedProject}
       onImported={importedBeats}
       onClose={() => setProjectDialog(null)}

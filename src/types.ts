@@ -12,6 +12,7 @@ import type { ClipInfo } from "./bindings/ClipInfo";
 import type { ExportFormat } from "./bindings/ExportFormat";
 import type { ImportedBeats } from "./bindings/ImportedBeats";
 import type { InputDeviceInfo } from "./bindings/InputDeviceInfo";
+import type { Marker } from "./bindings/Marker";
 import type { MasterBus } from "./bindings/MasterBus";
 import type { OpenedProject } from "./bindings/OpenedProject";
 import type { OpenedStem } from "./bindings/OpenedStem";
@@ -51,6 +52,7 @@ export type {
   ExportFormat,
   ImportedBeats,
   InputDeviceInfo,
+  Marker,
   MasterBus,
   OpenedProject,
   OpenedStem,

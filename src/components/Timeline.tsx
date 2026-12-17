@@ -2,6 +2,7 @@ import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react
 
 import { barSeconds, beatSeconds, gridSeconds, snapTime } from "../lib/beat";
 import { AUTOMATION_PARAMS, automatedParams, withLane } from "../lib/automation";
+import { sectionColor } from "../lib/markers";
 import { formatGap, gapBefore, gapNeighbours, parseGap, shiftGroup, snapMove, type Span } from "../lib/clipSnap";
 import { formatTime } from "../lib/format";
 import { usePlayhead, type Playhead } from "../lib/playhead";
@@ -17,8 +18,9 @@ import {
   xToTime,
   zoomView,
 } from "../lib/waveform";
-import type { AutomationParam, BeatSettings, Selection, Track, TuneDrop, ViewRange } from "../types";
+import type { AutomationParam, BeatSettings, Marker, Selection, Track, TuneDrop, ViewRange } from "../types";
 import { AutomationLane } from "./AutomationLane";
+import { MarkerRow } from "./MarkerRow";
 import { TrackHeader } from "./TrackHeader";
 import { TrackWaveform } from "./TrackWaveform";
 
@@ -63,6 +65,8 @@ function loadHeaderWidth(): number {
   return Number.isFinite(stored) && stored > 0 ? clampGutter(stored) : GUTTER;
 }
 const RULER_HEIGHT = 26;
+/** Height of the row of section markers above the ruler. */
+const MARKER_ROW_HEIGHT = 20;
 const TRACK_HEIGHT = 104;
 /** Height of a track's automation lane, when it is shown. */
 const LANE_HEIGHT = 72;
@@ -102,6 +106,11 @@ interface Props {
   pickedBeats: number[];
   onPickBeat: (clipId: number, add: boolean) => void;
   onClearPicked: () => void;
+  /** The song's sections. The row showing them appears in beat mode, or once there are any. */
+  markers: Marker[];
+  onMarkerAdd: () => void;
+  onMarkerChange: (id: string, changes: Partial<Pick<Marker, "name" | "startSecs">>) => void;
+  onMarkerRemove: (id: string) => void;
 }
 
 /** Below this many pixels a drag is treated as a click, not a selection. */
@@ -144,7 +153,14 @@ export function Timeline({
   pickedBeats,
   onPickBeat,
   onClearPicked,
+  markers,
+  onMarkerAdd,
+  onMarkerChange,
+  onMarkerRemove,
 }: Props) {
+  const showMarkers = beat !== undefined || markers.length > 0;
+  // Everything above the first track: the marker row, if shown, and the ruler.
+  const headerHeight = RULER_HEIGHT + (showMarkers ? MARKER_ROW_HEIGHT : 0);
   const rootRef = useRef<HTMLDivElement>(null);
   const tracksRef = useRef<HTMLDivElement>(null);
   const reorder = useReorder(tracksRef, tracks.length, onTrackReorder);
@@ -273,7 +289,7 @@ export function Timeline({
   }, [view, laneWidth, beat]);
 
   // Beat mode: bar, beat and snap lines behind the playhead, across every lane.
-  const gridHeight = Math.max(0, rootHeight - RULER_HEIGHT);
+  const gridHeight = Math.max(0, rootHeight - headerHeight);
   useEffect(() => {
     const canvas = gridRef.current;
     if (!canvas || !beat || laneWidth <= 0 || gridHeight <= 0) return;
@@ -478,6 +494,33 @@ export function Timeline({
       onPointerMove={handlePointerMove}
       onPointerLeave={handlePointerLeave}
     >
+      {showMarkers && (
+        <div className="timeline__ruler-row timeline__marker-row" style={{ height: MARKER_ROW_HEIGHT }}>
+          <div className="timeline__gutter-cell timeline__marker-head">
+            {!collapsed && <span className="timeline__marker-title">Sections</span>}
+            <button
+              type="button"
+              className="timeline__marker-add"
+              onPointerDown={(event) => event.stopPropagation()}
+              onClick={onMarkerAdd}
+              title="Mark a section (Intro, Build, Drop…) at the playhead's bar"
+              aria-label="Add a section marker at the playhead"
+            >
+              +
+            </button>
+          </div>
+          <MarkerRow
+            markers={markers}
+            view={view}
+            width={laneWidth}
+            duration={duration}
+            beat={beat}
+            onSeek={onSeek}
+            onChange={onMarkerChange}
+            onRemove={onMarkerRemove}
+          />
+        </div>
+      )}
       <div className="timeline__ruler-row">
         <div className="timeline__gutter-cell">
           <button
@@ -666,9 +709,23 @@ export function Timeline({
           <canvas
             ref={gridRef}
             className="timeline__grid"
-            style={{ top: RULER_HEIGHT, height: gridHeight }}
+            style={{ top: headerHeight, height: gridHeight }}
           />
         )}
+        {markers.map((marker) => {
+          if (marker.startSecs < view.start || marker.startSecs > view.end) return null;
+          return (
+            <div
+              key={marker.id}
+              className="timeline__marker-line"
+              style={{
+                top: headerHeight,
+                transform: `translateX(${timeToX(marker.startSecs, view, laneWidth)}px)`,
+                background: sectionColor(marker.name),
+              }}
+            />
+          );
+        })}
         {hoverX !== null && (
           <div className="timeline__hover-line" style={{ transform: `translateX(${hoverX}px)` }} />
         )}

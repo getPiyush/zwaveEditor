@@ -155,6 +155,7 @@ pub struct OpenedProject {
     pub tracks: Vec<OpenedTrack>,
     pub patterns: Vec<SavedPattern>,
     pub stems: Vec<OpenedStem>,
+    pub markers: Vec<workspace::Marker>,
 }
 
 /// Saves the session into the workspace as a project. Returns its folder.
@@ -165,12 +166,14 @@ pub async fn save_project(
     tracks: Vec<ProjectTrackSetting>,
     patterns: Vec<SavedPattern>,
     stems: Option<Vec<StemSetting>>,
+    markers: Option<Vec<workspace::Marker>>,
     job: Option<u64>,
 ) -> Result<String, CommandError> {
     let (progress, guard) = start_job(&app, job);
     off_main(app, move |app| {
         let _guard = guard;
-        save_project_blocking(name, tracks, patterns, stems, &app.state(), &app.state(), &progress)
+        let markers = markers.unwrap_or_default();
+        save_project_blocking(name, tracks, patterns, stems, markers, &app.state(), &app.state(), &progress)
     })
     .await
 }
@@ -180,6 +183,7 @@ fn save_project_blocking(
     tracks: Vec<ProjectTrackSetting>,
     patterns: Vec<SavedPattern>,
     stems: Option<Vec<StemSetting>>,
+    markers: Vec<workspace::Marker>,
     workspace: &Workspace,
     store: &ClipStore,
     progress: &Progress,
@@ -203,6 +207,7 @@ fn save_project_blocking(
         resolved,
         patterns,
         stems,
+        markers,
         progress,
     )?;
     Ok(dir.to_string_lossy().to_string())
@@ -287,6 +292,7 @@ pub async fn autosave_session(
     tracks: Vec<ProjectTrackSetting>,
     patterns: Vec<SavedPattern>,
     stems: Option<Vec<StemSetting>>,
+    markers: Option<Vec<workspace::Marker>>,
 ) -> Result<(), CommandError> {
     off_main(app, move |app| {
         let store = app.state::<ClipStore>();
@@ -309,6 +315,7 @@ pub async fn autosave_session(
             tracks,
             patterns,
             stems,
+            markers.unwrap_or_default(),
         )
     })
     .await
@@ -366,6 +373,7 @@ fn open_project_from(
 ) -> Result<OpenedProject, String> {
     let (project, dir) = read?;
     let patterns = project.patterns;
+    let markers = project.markers;
 
     // Decode everything before opening anything, so a bad file opens nothing.
     // Each track, stems' included, is an equal share of the bar.
@@ -400,7 +408,7 @@ fn open_project_from(
         .map(|(id, name, decoded)| Ok(OpenedStem { id, name, tracks: insert_all(decoded)? }))
         .collect::<Result<Vec<_>, String>>()?;
 
-    Ok(OpenedProject { tracks, patterns, stems })
+    Ok(OpenedProject { tracks, patterns, stems, markers })
 }
 
 /// One track of a saved project, as listed before any audio is loaded.

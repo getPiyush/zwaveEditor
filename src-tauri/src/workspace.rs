@@ -282,6 +282,17 @@ pub struct SavedPattern {
     pub pattern: serde_json::Value,
 }
 
+/// A named point on the timeline where a section of the song starts, such
+/// as Intro, Build or Drop. A section runs on to the next marker.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(test, derive(ts_rs::TS), ts(export))]
+#[serde(rename_all = "camelCase")]
+pub struct Marker {
+    pub id: String,
+    pub name: String,
+    pub start_secs: f64,
+}
+
 #[derive(Debug, Serialize, Deserialize)]
 #[cfg_attr(test, derive(ts_rs::TS), ts(export))]
 #[serde(rename_all = "camelCase")]
@@ -297,6 +308,10 @@ pub struct ProjectFile {
     /// stems existed have none, and older versions of the app skip them.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub stems: Vec<ProjectStem>,
+    /// The song's sections. Projects saved before markers existed have none.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    #[cfg_attr(test, ts(optional, as = "Option<Vec<Marker>>"))]
+    pub markers: Vec<Marker>,
 }
 
 /// A saved project, as the open dialog lists it.
@@ -337,7 +352,7 @@ pub fn save_project(
     tracks: Vec<(ProjectTrack, Arc<DecodedAudio>)>,
     patterns: Vec<SavedPattern>,
 ) -> Result<PathBuf, String> {
-    save_project_with_stems(projects_dir, name, tracks, patterns, Vec::new(), &Progress::none())
+    save_project_with_stems(projects_dir, name, tracks, patterns, Vec::new(), Vec::new(), &Progress::none())
 }
 
 /// `save_project`, also writing the tracks inside each stem.
@@ -347,6 +362,7 @@ pub fn save_project_with_stems(
     tracks: Vec<(ProjectTrack, Arc<DecodedAudio>)>,
     patterns: Vec<SavedPattern>,
     stems: Vec<StemToSave>,
+    markers: Vec<Marker>,
     progress: &Progress,
 ) -> Result<PathBuf, String> {
     if tracks.is_empty() && patterns.is_empty() {
@@ -362,7 +378,7 @@ pub fn save_project_with_stems(
     std::fs::create_dir_all(staging.join("audio"))
         .map_err(|e| format!("could not create the project folder: {e}"))?;
 
-    let written = write_project(&staging, tracks, patterns, stems, progress).and_then(|()| {
+    let written = write_project(&staging, tracks, patterns, stems, markers, progress).and_then(|()| {
         if target.exists() {
             std::fs::remove_dir_all(&target)
                 .map_err(|e| format!("could not replace the old project: {e}"))?;
@@ -381,6 +397,7 @@ fn write_project(
     tracks: Vec<(ProjectTrack, Arc<DecodedAudio>)>,
     patterns: Vec<SavedPattern>,
     stems: Vec<StemToSave>,
+    markers: Vec<Marker>,
     progress: &Progress,
 ) -> Result<(), String> {
     // Each track's share of the bar is its share of all the audio written.
@@ -418,6 +435,7 @@ fn write_project(
         tracks: saved,
         patterns,
         stems,
+        markers,
     };
     let text = serde_json::to_string_pretty(&project).map_err(|e| e.to_string())?;
     std::fs::write(dir.join(PROJECT_FILE), text)
@@ -688,6 +706,7 @@ pub fn write_recovery(
     tracks: Vec<RecoveryTrack>,
     patterns: Vec<SavedPattern>,
     stems: Vec<RecoveryStem>,
+    markers: Vec<Marker>,
 ) -> Result<(), String> {
     let dir = recovery_dir.join(RECOVERY_SESSION);
     let audio_dir = dir.join("audio");
@@ -727,6 +746,7 @@ pub fn write_recovery(
         tracks,
         patterns,
         stems,
+        markers,
     };
     let meta = RecoveryMeta { project_name };
     write_replacing(&dir.join(RECOVERY_META), &serde_json::to_string_pretty(&meta).map_err(|e| e.to_string())?)?;
@@ -779,5 +799,24 @@ pub fn clear_recovery(recovery_dir: &Path) -> Result<(), String> {
         Ok(()) => Ok(()),
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(()),
         Err(e) => Err(format!("could not clear the autosave: {e}")),
+    }
+}
+
+#[cfg(test)]
+mod marker_tests {
+    use super::*;
+
+    #[test]
+    fn markers_are_saved_and_old_projects_open_without_them() {
+        let old = r#"{"version": 1, "savedAt": 0, "tracks": []}"#;
+        let project: ProjectFile = serde_json::from_str(old).unwrap();
+        assert!(project.markers.is_empty());
+
+        let marker = Marker { id: "m1".into(), name: "Drop".into(), start_secs: 32.0 };
+        let project = ProjectFile { markers: vec![marker.clone()], ..project };
+        let text = serde_json::to_string(&project).unwrap();
+        assert!(text.contains("\"startSecs\":32.0"));
+        let back: ProjectFile = serde_json::from_str(&text).unwrap();
+        assert_eq!(back.markers, vec![marker]);
     }
 }

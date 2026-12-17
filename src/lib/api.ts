@@ -52,6 +52,7 @@ import type {
   VocalAnalysis,
   VocalPreview,
   WorkspaceInfo,
+  Marker,
 } from "../types";
 
 /**
@@ -471,6 +472,7 @@ export function saveProject(
   tracks: Track[],
   patterns: SavedPattern[],
   stems: Stem[] = [],
+  markers: Marker[] = [],
   job?: number,
 ): Promise<string> {
   return invoke<string>("save_project", {
@@ -478,6 +480,7 @@ export function saveProject(
     tracks: stagedTracks(tracks),
     patterns,
     stems: stagedStems(stems),
+    markers,
     job: job ?? null,
   });
 }
@@ -491,12 +494,14 @@ export function autosaveSession(
   tracks: Track[],
   patterns: SavedPattern[],
   stems: Stem[] = [],
+  markers: Marker[] = [],
 ): Promise<void> {
   return invoke("autosave_session", {
     projectName,
     tracks: stagedTracks(tracks),
     patterns,
     stems: stagedStems(stems),
+    markers,
   });
 }
 

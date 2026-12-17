@@ -54,7 +54,7 @@ export async function quickSave() {
   const saving = snapshotOf(session);
   try {
     await runJob(`Saving ${projectName}`, (job) =>
-      saveProject(projectName, session.tracks, session.patterns, savedStems(session), job),
+      saveProject(projectName, session.tracks, session.patterns, savedStems(session), session.markers, job),
     );
     markSaved(projectName, saving);
     setSaveError(null);
@@ -83,7 +83,7 @@ export function savedAs(name: string, snapshot: string) {
 /** The open dialog opened a project from the workspace. */
 export function openedProject(name: string, opened: OpenedProject) {
   replaceSession(opened);
-  markSaved(name, sessionSnapshot(opened.tracks, opened.patterns, opened.stems ?? []));
+  markSaved(name, sessionSnapshot(opened.tracks, opened.patterns, opened.stems ?? [], opened.markers ?? []));
   resetEditing();
 }
 

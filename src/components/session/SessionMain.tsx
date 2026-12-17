@@ -11,10 +11,13 @@ import {
 } from "../../state/editing";
 import {
   browseForFiles,
+  addMarkerAtPlayhead,
+  changeMarker,
   changeTrack,
   duplicateBeat,
   moveTracks,
   openStem,
+  removeMarker,
   renameTrack,
   reorderTracks,
   useDuration,
@@ -29,6 +32,7 @@ import { Timeline } from "../Timeline";
 // Stable handlers, so the timeline's props only change when its data does.
 const openStemTrack = (clipId: number) => void openStem(clipId);
 const NO_PICKS: number[] = [];
+const addMarker = () => void addMarkerAtPlayhead();
 const duplicateBeatTrack = (clipId: number) => void duplicateBeat(clipId);
 const browse = () => void browseForFiles();
 const record = () => show("recording");
@@ -52,6 +56,7 @@ export function SessionMain() {
   const selection = useEditing((s) => s.selection);
   const activeClipId = useEditing((s) => s.activeClipId);
   const pickedBeats = useEditing((s) => s.pickedBeats);
+  const markers = useSession((s) => s.markers);
   const transport = useTransport((s) => s.state);
 
   if (tracks.length === 0) {
@@ -97,6 +102,10 @@ export function SessionMain() {
           pickedBeats={beat ? pickedBeats : NO_PICKS}
           onPickBeat={pickBeat}
           onClearPicked={clearPickedBeats}
+          markers={markers}
+          onMarkerAdd={addMarker}
+          onMarkerChange={changeMarker}
+          onMarkerRemove={removeMarker}
         />
       </div>
 

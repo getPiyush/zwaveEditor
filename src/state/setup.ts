@@ -83,6 +83,7 @@ function useSessionAutosave() {
     tracks: session.tracks,
     patterns: session.patterns,
     stems: savedStems(session),
+    markers: session.markers,
     projectName: session.projectName,
     snapshot,
     hasUnsavedWork,
