@@ -401,7 +401,7 @@ impl Mixer {
                             state.clear();
                             state.epoch = epoch;
                         }
-                        state.process(fx, l, r)
+                        state.process(fx, l, r, position)
                     }
                     _ => (l, r),
                 };
@@ -652,6 +652,9 @@ mod tests {
             feedback: 0.0,
             wet: 1.0,
             dry: 1.0,
+            duck: 0.0,
+            duck_release: 0.5,
+            bpm: 0.0,
         };
         // A click: 1.0 for one frame, then 9 ms of silence.
         let click = || {

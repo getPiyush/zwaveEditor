@@ -2,6 +2,10 @@
 //! and a dry level. Live playback and the master export run the same code, so
 //! an export sounds like what was played.
 //!
+//! Ducking is tempo-synced sidechain-style "pumping": the track dips on every
+//! beat of the session grid and swells back up, as it would if a four-on-the-
+//! floor kick drove a compressor on it.
+//!
 //! The reverb is a Freeverb-style network (eight damped combs into four
 //! allpasses per side). The delay is a stereo echo whose repeats darken a
 //! little each time round, as tape and analogue delays do.
@@ -30,6 +34,13 @@ const ALLPASS_FEEDBACK: f32 = 0.5;
 /// How much each delay repeat is darkened: a one-pole low-pass in the loop.
 const DELAY_DAMPING: f32 = 0.3;
 
+/// How long the duck takes to reach its depth, in seconds: quick, but not so
+/// quick that the dip clicks.
+const DUCK_ATTACK_SECONDS: f64 = 0.004;
+/// The range offered for how long the duck takes to recover, in beats.
+pub const MIN_DUCK_RELEASE: f32 = 0.05;
+pub const MAX_DUCK_RELEASE: f32 = 1.0;
+
 /// The longest tail added after a track's end, so a huge reverb doesn't make
 /// the session minutes long.
 const MAX_TAIL_SECONDS: f64 = 12.0;
@@ -54,10 +65,24 @@ pub struct TrackFx {
     /// Level of the track as it is.
     #[serde(default = "unity")]
     pub dry: f32,
+    /// How far the track dips on every beat, 0 to 1. 0 turns ducking off.
+    #[serde(default)]
+    pub duck: f32,
+    /// How long the dip takes to come back up, in beats.
+    #[serde(default = "half")]
+    pub duck_release: f32,
+    /// The session tempo the ducking follows, filled in by the UI as it sends
+    /// the mix. 0 (not known) turns ducking off.
+    #[serde(default)]
+    pub bpm: f32,
 }
 
 fn unity() -> f32 {
     1.0
+}
+
+fn half() -> f32 {
+    0.5
 }
 
 fn finite(value: f32, low: f32, high: f32, fallback: f32) -> f32 {
@@ -77,6 +102,9 @@ impl TrackFx {
             feedback: finite(self.feedback, 0.0, MAX_FEEDBACK, 0.0),
             wet: finite(self.wet, 0.0, 1.5, 0.0),
             dry: finite(self.dry, 0.0, 1.5, 1.0),
+            duck: finite(self.duck, 0.0, 1.0, 0.0),
+            duck_release: finite(self.duck_release, MIN_DUCK_RELEASE, MAX_DUCK_RELEASE, 0.5),
+            bpm: finite(self.bpm, 0.0, 400.0, 0.0),
         }
     }
 
@@ -88,10 +116,33 @@ impl TrackFx {
         self.wet > 0.0 && self.delay > 0.0
     }
 
+    fn has_duck(&self) -> bool {
+        self.duck > 0.0 && self.bpm > 0.0
+    }
+
+    /// The ducking gain at `time` seconds into the session: down to `1 - duck`
+    /// just after each beat, curving back up to 1 over the release.
+    pub fn duck_gain(&self, time: f64) -> f32 {
+        if !self.has_duck() || !time.is_finite() || time < 0.0 {
+            return 1.0;
+        }
+        let beat = 60.0 / self.bpm as f64;
+        let into = time % beat;
+        let amount = if into < DUCK_ATTACK_SECONDS {
+            into / DUCK_ATTACK_SECONDS
+        } else {
+            let release = (self.duck_release as f64 * beat).max(1e-3);
+            let left = (1.0 - (into - DUCK_ATTACK_SECONDS) / release).max(0.0);
+            // Squared, so it swells back up like a compressor letting go.
+            left * left
+        };
+        1.0 - self.duck * amount as f32
+    }
+
     /// Whether these settings change the sound at all. When they don't, the
     /// track plays exactly as it would with no effects.
     pub fn is_active(&self) -> bool {
-        self.has_reverb() || self.has_delay() || self.dry != 1.0
+        self.has_reverb() || self.has_delay() || self.has_duck() || self.dry != 1.0
     }
 
     fn comb_feedback(&self) -> f32 {
@@ -247,8 +298,9 @@ impl FxState {
     }
 
     /// Runs one stereo frame through the effects: the dry signal at `dry`,
-    /// plus the reverb and echoes at `wet`.
-    pub fn process(&mut self, fx: &TrackFx, left: f32, right: f32) -> (f32, f32) {
+    /// plus the reverb and echoes at `wet`, all ducked on the beat. `time` is
+    /// where the frame sits on the session timeline, in seconds.
+    pub fn process(&mut self, fx: &TrackFx, left: f32, right: f32, time: f64) -> (f32, f32) {
         let mut wet_left = 0.0;
         let mut wet_right = 0.0;
 
@@ -281,9 +333,10 @@ impl FxState {
             wet_right += self.reverb[1].process(input, feedback) * REVERB_OUTPUT;
         }
 
+        let duck = fx.duck_gain(time);
         (
-            left * fx.dry + wet_left * fx.wet,
-            right * fx.dry + wet_right * fx.wet,
+            (left * fx.dry + wet_left * fx.wet) * duck,
+            (right * fx.dry + wet_right * fx.wet) * duck,
         )
     }
 }
@@ -301,6 +354,9 @@ mod tests {
             feedback,
             wet,
             dry,
+            duck: 0.0,
+            duck_release: 0.5,
+            bpm: 0.0,
         }
     }
 
@@ -310,7 +366,7 @@ mod tests {
         (0..frames)
             .map(|i| {
                 let x = if i == 0 { 1.0 } else { 0.0 };
-                state.process(fx, x, x).0
+                state.process(fx, x, x, i as f64 / RATE).0
             })
             .collect()
     }
@@ -350,11 +406,11 @@ mod tests {
         let mut state = FxState::new(RATE);
         for i in 0..5_000 {
             let x = if i == 0 { 1.0 } else { 0.0 };
-            state.process(&settings, x, x);
+            state.process(&settings, x, x, 0.0);
         }
         state.clear();
         for _ in 0..(RATE as usize) {
-            assert_eq!(state.process(&settings, 0.0, 0.0), (0.0, 0.0));
+            assert_eq!(state.process(&settings, 0.0, 0.0, 0.0), (0.0, 0.0));
         }
     }
 
@@ -370,5 +426,45 @@ mod tests {
     fn nonsense_is_tamed() {
         let wild = fx(f32::NAN, 99.0, 5.0, -1.0, f32::INFINITY).sanitized();
         assert_eq!(wild, fx(0.0, MAX_DELAY_SECONDS, MAX_FEEDBACK, 0.0, 1.0));
+        let wild = TrackFx { duck: 3.0, duck_release: f32::NAN, bpm: -5.0, ..fx(0.0, 0.0, 0.0, 0.0, 1.0) }.sanitized();
+        assert_eq!((wild.duck, wild.duck_release, wild.bpm), (1.0, 0.5, 0.0));
+    }
+
+    fn ducked(duck: f32, release: f32, bpm: f32) -> TrackFx {
+        TrackFx { duck, duck_release: release, bpm, ..fx(0.0, 0.0, 0.0, 0.0, 1.0) }
+    }
+
+    #[test]
+    fn ducking_dips_on_every_beat_and_swells_back() {
+        // 120 BPM: a beat every half second.
+        let pump = ducked(0.8, 0.5, 120.0);
+        assert!(pump.is_active());
+        for beat in 0..4 {
+            let at = beat as f64 * 0.5;
+            assert!(pump.duck_gain(at) > 0.99, "starts from full level on beat {beat}");
+            let low = pump.duck_gain(at + DUCK_ATTACK_SECONDS);
+            assert!((low - 0.2).abs() < 1e-3, "dips to 1 - depth: {low}");
+            // Half a beat of release: back to full by a quarter second in.
+            assert!(pump.duck_gain(at + 0.26) > 0.999);
+            let mid = pump.duck_gain(at + 0.1);
+            assert!(mid > low && mid < 1.0, "swelling back up: {mid}");
+        }
+    }
+
+    #[test]
+    fn ducking_needs_a_depth_and_a_tempo() {
+        assert!(!ducked(0.0, 0.5, 120.0).is_active());
+        assert!(!ducked(0.8, 0.5, 0.0).is_active());
+        assert_eq!(ducked(0.8, 0.5, 0.0).duck_gain(0.01), 1.0);
+    }
+
+    #[test]
+    fn ducking_applies_to_the_effects_too() {
+        let pump = ducked(1.0, 0.5, 120.0);
+        let mut state = FxState::new(RATE);
+        let (l, r) = state.process(&pump, 1.0, 1.0, DUCK_ATTACK_SECONDS);
+        assert!(l.abs() < 1e-6 && r.abs() < 1e-6, "fully ducked just after the beat");
+        let (l, _) = state.process(&pump, 1.0, 1.0, 0.3);
+        assert!((l - 1.0).abs() < 1e-6, "full level once released");
     }
 }

@@ -3,7 +3,7 @@ import type { SyntheticEvent } from "react";
 import { createPortal } from "react-dom";
 
 import { beatSeconds } from "../lib/beat";
-import { DEFAULT_FX, fxIsActive, MAX_DELAY_SECONDS } from "../lib/fx";
+import { DEFAULT_FX, fxIsActive, MAX_DELAY_SECONDS, MAX_DUCK_RELEASE, MIN_DUCK_RELEASE } from "../lib/fx";
 import type { TrackFx } from "../types";
 
 interface Props {
@@ -26,6 +26,13 @@ const SYNCED_DELAYS: { label: string; beats: number }[] = [
   { label: "1/8.", beats: 0.75 },
   { label: "1/4", beats: 1 },
   { label: "1/2", beats: 2 },
+];
+
+/** Ducking starting points: how deep each beat dips and how fast it comes back. */
+const DUCK_PRESETS: { label: string; duck: number; duckRelease: number; title: string }[] = [
+  { label: "Subtle", duck: 0.35, duckRelease: 0.4, title: "A gentle breath on every beat, for pads and chords" },
+  { label: "Pump", duck: 0.7, duckRelease: 0.6, title: "The classic house and EDM pump, for bass and synths" },
+  { label: "Hard", duck: 0.95, duckRelease: 0.8, title: "Near silence on the beat, swelling back: big-room and future bass" },
 ];
 
 function percent(value: number): string {
@@ -211,6 +218,49 @@ export function TrackFxPanel({ name, fx, bpm, anchor, onChange, onClose }: Props
         0.01,
         (dry) => set({ dry }),
         "Level of the track itself. Take it to 0 to hear only the effects.",
+      )}
+      <div className="fx__section" title="Sidechain-style pumping: the track dips on every beat and swells back up, as if the kick pushed it down">
+        Duck on the beat
+      </div>
+      {slider(
+        "Depth",
+        settings.duck ?? 0,
+        (settings.duck ?? 0) > 0 ? percent(settings.duck) : "off",
+        0,
+        1,
+        0.01,
+        (duck) => set({ duck }),
+        "How far the track dips on every beat. Off at 0.",
+      )}
+      {slider(
+        "Release",
+        settings.duckRelease ?? 0.5,
+        `${(settings.duckRelease ?? 0.5).toFixed(2)} beat`,
+        MIN_DUCK_RELEASE,
+        MAX_DUCK_RELEASE,
+        0.01,
+        (duckRelease) => set({ duckRelease }),
+        "How long it takes to come back up, in beats: short is choppy, long is a slow swell.",
+      )}
+      <div className="fx__sync" role="group" aria-label="Ducking presets">
+        {DUCK_PRESETS.map(({ label, duck, duckRelease, title }) => {
+          const on = Math.abs((settings.duck ?? 0) - duck) < 0.005 && Math.abs((settings.duckRelease ?? 0.5) - duckRelease) < 0.005;
+          return (
+            <button
+              key={label}
+              type="button"
+              className={`btn btn--small${on ? " fx__sync--on" : ""}`}
+              onClick={() => set({ duck, duckRelease })}
+              title={title}
+              aria-pressed={on}
+            >
+              {label}
+            </button>
+          );
+        })}
+      </div>
+      {bpm === undefined && (settings.duck ?? 0) > 0 && (
+        <p className="fx__hint">Ducking follows the tempo set in Beat mode.</p>
       )}
       {settings.wet === 0 && (settings.reverb > 0 || settings.delay > 0) && (
         <p className="fx__hint">Turn up Wet to hear the reverb and delay.</p>

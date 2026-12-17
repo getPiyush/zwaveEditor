@@ -182,7 +182,7 @@ pub fn mix_fx_with(tracks: &[FxSource], sample_rate: u32, progress: &Progress) -
                 l
             };
             let (l, r) = match (fx, state.as_mut()) {
-                (Some(fx), Some(state)) => state.process(fx, l, r),
+                (Some(fx), Some(state)) => state.process(fx, l, r, frame as f64 / sample_rate as f64),
                 _ => (l, r),
             };
             left[frame] += l;
@@ -205,6 +205,9 @@ mod tests {
             feedback: 0.0,
             wet: 1.0,
             dry: 1.0,
+            duck: 0.0,
+            duck_release: 0.5,
+            bpm: 0.0,
         };
         let click = Arc::new(DecodedAudio {
             channels: vec![vec![0.5, 0.0, 0.0, 0.0]],

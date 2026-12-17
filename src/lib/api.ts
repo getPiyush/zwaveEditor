@@ -9,6 +9,7 @@ import type { StemSetting } from "../bindings/StemSetting";
 import type { TrackSetting } from "../bindings/TrackSetting";
 import type { RecoveryInfo } from "../bindings/RecoveryInfo";
 import type { VoiceChain } from "../bindings/VoiceChain";
+import { withTempo } from "./fx";
 import type { ErrorKind } from "../bindings/ErrorKind";
 import { CommandError, isErrorData } from "./errors";
 import { isRunningInTauri } from "./tauri";
@@ -133,7 +134,7 @@ function mixSettings(tracks: Track[]): TrackSetting[] {
     gain: track.gain,
     muted: track.muted || !track.inMaster || (anySoloed && !track.soloed),
     offsetSecs: track.offset,
-    fx: track.fx ?? null,
+    fx: withTempo(track.fx),
   }));
 }
 

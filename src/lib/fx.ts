@@ -13,10 +13,31 @@ export const DEFAULT_FX: TrackFx = {
   feedback: 0.35,
   wet: 0.3,
   dry: 1,
+  duck: 0,
+  duckRelease: 0.5,
+  bpm: 0,
 };
+
+/** How long a duck can take to recover, in beats. Mirrors `fx.rs`. */
+export const MIN_DUCK_RELEASE = 0.05;
+export const MAX_DUCK_RELEASE = 1;
+
+// The session tempo, which ducking follows. Kept here rather than in a track's
+// settings so changing the tempo moves every pump with it.
+let tempo = 0;
+
+/** Sets the tempo the engine is told ducking follows. */
+export function setFxTempo(bpm: number) {
+  tempo = bpm;
+}
+
+/** A track's effects as the engine gets them: with the session tempo filled in. */
+export function withTempo(fx: TrackFx | undefined): TrackFx | null {
+  return fx ? { ...fx, bpm: tempo } : null;
+}
 
 /** Whether these settings change the sound. Mirrors `TrackFx::is_active`. */
 export function fxIsActive(fx: TrackFx | undefined): boolean {
   if (!fx) return false;
-  return (fx.wet > 0 && (fx.reverb > 0 || fx.delay > 0)) || fx.dry !== 1;
+  return (fx.wet > 0 && (fx.reverb > 0 || fx.delay > 0)) || (fx.duck ?? 0) > 0 || fx.dry !== 1;
 }

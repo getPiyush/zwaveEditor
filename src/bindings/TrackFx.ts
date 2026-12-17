@@ -23,4 +23,17 @@ wet: number,
 /**
  * Level of the track as it is.
  */
-dry: number, };
+dry: number, 
+/**
+ * How far the track dips on every beat, 0 to 1. 0 turns ducking off.
+ */
+duck: number, 
+/**
+ * How long the dip takes to come back up, in beats.
+ */
+duckRelease: number, 
+/**
+ * The session tempo the ducking follows, filled in by the UI as it sends
+ * the mix. 0 (not known) turns ducking off.
+ */
+bpm: number, };

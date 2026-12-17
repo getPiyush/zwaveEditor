@@ -24,6 +24,7 @@ import {
   transportState,
 } from "../lib/api";
 import { floorToBar, newPatternId, samePattern } from "../lib/beat";
+import { setFxTempo } from "../lib/fx";
 import { mixKey, newStemId, stemFamily, stemsUsedBy } from "../lib/stem";
 import { moveItem } from "../lib/useReorder";
 import { trackEnd } from "../lib/waveform";
@@ -884,8 +885,19 @@ export function syncMix(): () => void {
     setMix(tracks).catch(() => {
       /* A track was closed a moment ago; the next publish corrects it. */
     });
+  setFxTempo(useBeat.getState().beat.bpm);
   void publish(get().tracks);
-  return useSession.subscribe((state, prev) => {
+  const stopTracks = useSession.subscribe((state, prev) => {
     if (state.tracks !== prev.tracks) void publish(state.tracks);
   });
+  // Ducking follows the tempo, so a new tempo is sent to every ducked track.
+  const stopTempo = useBeat.subscribe((state, prev) => {
+    if (state.beat.bpm === prev.beat.bpm) return;
+    setFxTempo(state.beat.bpm);
+    if (get().tracks.some((track) => (track.fx?.duck ?? 0) > 0)) void publish(get().tracks);
+  });
+  return () => {
+    stopTracks();
+    stopTempo();
+  };
 }
