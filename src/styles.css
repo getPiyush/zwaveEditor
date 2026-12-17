@@ -1856,6 +1856,20 @@ button:disabled {
   color: #f5cd8c;
 }
 
+/* The snap sound's on/off switch, beside the snap setting. */
+.beatbar__tick {
+  height: 26px;
+  margin-left: -8px;
+  padding: 0 6px;
+  font-size: 13px;
+  line-height: 1;
+  opacity: 0.55;
+}
+
+.beatbar__tick--on {
+  opacity: 1;
+}
+
 /* Thin vertical rules between header options. */
 .session__divider,
 .beatbar__divider {

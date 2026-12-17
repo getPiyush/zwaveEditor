@@ -5,6 +5,7 @@ import type { Playhead } from "../lib/playhead";
 import type { BeatSettings, SavedPattern, SnapDivision } from "../types";
 import { TRANSITIONS } from "../lib/transition";
 import { dbToGain, gainToDb } from "../lib/loudness";
+import { loadSnapTick, setSnapTick } from "../lib/snapTick";
 import { LoudnessMeter } from "./LoudnessMeter";
 import { PlayheadText } from "./PlayheadText";
 
@@ -44,6 +45,12 @@ export function BeatBar({
 }: Props) {
   // What is typed into the tempo field, until it is committed.
   const [bpmDraft, setBpmDraft] = useState<string | null>(null);
+  // The tick heard when a dragged beat snaps into place.
+  const [tick, setTick] = useState(loadSnapTick);
+  const toggleTick = () => {
+    setSnapTick(!tick);
+    setTick(!tick);
+  };
 
   const commitBpm = () => {
     if (bpmDraft === null) return;
@@ -95,6 +102,16 @@ export function BeatBar({
           ))}
         </select>
       </label>
+      <button
+        type="button"
+        className={`beatbar__tick${tick ? " beatbar__tick--on" : ""}`}
+        onClick={toggleTick}
+        aria-pressed={tick}
+        title={tick ? "Snap sound on: a quiet tick when a dragged beat snaps into place. Click to turn it off" : "Snap sound off. Click to hear a quiet tick when a dragged beat snaps into place"}
+        aria-label="Snap sound"
+      >
+        {tick ? "🔉" : "🔇"}
+      </button>
 
       <span className="beatbar__divider" aria-hidden="true" />
 

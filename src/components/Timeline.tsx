@@ -4,6 +4,7 @@ import { barSeconds, beatSeconds, gridSeconds, snapTime } from "../lib/beat";
 import { AUTOMATION_PARAMS, automatedParams, withLane } from "../lib/automation";
 import { sectionColor } from "../lib/markers";
 import { formatGap, formatShift, gapBefore, gapNeighbours, parseGap, shiftGroup, snapMove, type Span } from "../lib/clipSnap";
+import { playSnapTick, shouldTick } from "../lib/snapTick";
 import { formatTime } from "../lib/format";
 import { SHARED_SETTINGS, laneFocus, laneIds, memberAt, moveLane, packLanes } from "../lib/lanes";
 import { usePlayhead, type Playhead } from "../lib/playhead";
@@ -443,6 +444,8 @@ export function Timeline({
         .map((t) => ({ start: t.offset, end: t.offset + t.clip.durationSecs }));
       const neighbours = gapNeighbours(track, tracks, groupIds);
       let dragged = false;
+      // What the beat was last snapped to, so the tick plays only when that changes.
+      let lastSnap: "edge" | "grid" | null = null;
       const onMove = (move: PointerEvent) => {
         if (!dragged && Math.abs(move.clientX - startX) < DRAG_THRESHOLD) return;
         if (!dragged) {
@@ -457,6 +460,8 @@ export function Timeline({
         }
         // The beat under the pointer leads; the rest keep their distance from it.
         const placed = snapMove(raw, track.clip.durationSecs, others, beat, MAGNET_PX * perPixel, move.shiftKey);
+        if (shouldTick(lastSnap, placed.snappedTo)) playSnapTick(placed.snappedTo);
+        lastSnap = placed.snappedTo;
         const moved = shiftGroup(starts, placed.offset - track.offset);
         onMoveTracks(moved);
         const lead = moved.get(track.clip.id)!;
