@@ -7,6 +7,7 @@ import type {
   PatternSection,
   RowSound,
   SnapDivision,
+  StepDivision,
   SynthVoice,
 } from "../types";
 import { patchLabel, presetOf } from "./synthPatch";
@@ -214,9 +215,72 @@ export function transposeRow(row: PatternRow, semitones: number): Pick<PatternRo
 /** How long a row can run before it loops. Eight bars fits the preview loop. */
 export const ROW_BAR_OPTIONS = [1, 2, 4, 8] as const;
 
+/** The grids a row's steps can sit on. */
+export const DIVISIONS: { id: StepDivision; label: string; perBeat: number; title: string }[] = [
+  { id: "sixteenth", label: "1/16", perBeat: 4, title: "Sixteenth notes: 16 steps a bar" },
+  { id: "thirtySecond", label: "1/32", perBeat: 8, title: "Thirty-second notes: 32 steps a bar, for hat rolls and fast fills" },
+  { id: "sixteenthTriplet", label: "1/16T", perBeat: 6, title: "Sixteenth triplets: 24 steps a bar, for trap hats and rolls" },
+  { id: "eighthTriplet", label: "1/8T", perBeat: 3, title: "Eighth triplets: 12 steps a bar, for shuffles and a 12/8 feel" },
+];
+
+/** How many of a row's steps make a beat. */
+export function stepsPerBeat(row: Pick<PatternRow, "division">): number {
+  return DIVISIONS.find((d) => d.id === (row.division ?? "sixteenth"))?.perBeat ?? 4;
+}
+
+/** How many of a row's steps make a bar. */
+export function stepsPerBar(row: Pick<PatternRow, "division">): number {
+  return BEATS_PER_BAR * stepsPerBeat(row);
+}
+
 /** How many bars a row runs before it comes round again. */
 export function rowBars(row: PatternRow): number {
-  return Math.max(1, Math.ceil(row.steps.length / STEPS_PER_BAR));
+  return Math.max(1, Math.ceil(row.steps.length / stepsPerBar(row)));
+}
+
+/**
+ * Moves a row onto another grid, keeping its length in bars. Each lit step
+ * goes to the nearest step of the new grid, carrying its note, velocity and
+ * slide; `moved` counts those that had to shift in time, `dropped` those that
+ * landed on a step already taken.
+ */
+export function changeDivision(
+  row: PatternRow,
+  division: StepDivision,
+): {
+  changes: Pick<PatternRow, "division" | "steps" | "stepNotes" | "velocities" | "slides">;
+  moved: number;
+  dropped: number;
+} {
+  const fromPerBeat = stepsPerBeat(row);
+  const toPerBeat = stepsPerBeat({ division });
+  const length = rowBars(row) * BEATS_PER_BAR * toPerBeat;
+  const steps = Array<boolean>(length).fill(false);
+  const stepNotes = row.stepNotes ? Array<number | null>(length).fill(null) : undefined;
+  const velocities = row.velocities ? Array<number | null>(length).fill(null) : undefined;
+  const slides = row.slides ? Array<boolean>(length).fill(false) : undefined;
+  let moved = 0;
+  let dropped = 0;
+  row.steps.forEach((on, i) => {
+    if (!on) return;
+    const exact = (i / fromPerBeat) * toPerBeat;
+    const to = Math.round(exact) % length;
+    if (Math.abs(exact - Math.round(exact)) > 1e-9) moved += 1;
+    if (steps[to]) {
+      dropped += 1;
+      return;
+    }
+    steps[to] = true;
+    if (stepNotes) stepNotes[to] = row.stepNotes?.[i] ?? null;
+    if (velocities) velocities[to] = row.velocities?.[i] ?? null;
+    if (slides) slides[to] = row.slides?.[i] ?? false;
+  });
+  return {
+    // The usual grid isn't written out, so older patterns compare equal.
+    changes: { division: division === "sixteenth" ? undefined : division, steps, stepNotes, velocities, slides },
+    moved,
+    dropped,
+  };
 }
 
 /** The most bars any row in the pattern runs before looping. */
@@ -232,7 +296,7 @@ export function resizeRow(
   row: PatternRow,
   bars: number,
 ): Pick<PatternRow, "steps" | "stepNotes" | "velocities" | "slides"> {
-  const length = bars * STEPS_PER_BAR;
+  const length = bars * stepsPerBar(row);
   const from = row.steps.length || 1;
   const steps = Array.from({ length }, (_, i) => row.steps[i % from] ?? false);
   const stepNotes = row.stepNotes

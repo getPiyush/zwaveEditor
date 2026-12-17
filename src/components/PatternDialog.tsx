@@ -20,7 +20,11 @@ import {
   ROW_BAR_OPTIONS,
   rowBars,
   rowIsTuned,
-  STEPS_PER_BAR,
+  BEATS_PER_BAR,
+  changeDivision,
+  DIVISIONS,
+  stepsPerBar,
+  stepsPerBeat,
   stepNote,
   synthRow,
   transposeRow,
@@ -31,7 +35,7 @@ import { presetOf, SYNTH_PRESETS, synthPreset } from "../lib/synthPatch";
 import { accentBeats, flatten, humanize, quantizeVelocity, velocityAt, withVelocity } from "../lib/velocity";
 import { canSlide, hasNoteBefore, slideAt, slideChanges, withSlide } from "../lib/slides";
 import { moveItem, useReorder } from "../lib/useReorder";
-import type { Pattern, PatternRow, RecordedSample, SynthVoice } from "../types";
+import type { Pattern, PatternRow, RecordedSample, StepDivision, SynthVoice } from "../types";
 import { RecordingDialog } from "./RecordingDialog";
 import { ChordTool } from "./ChordTool";
 import { SynthPatchEditor } from "./SynthPatchEditor";
@@ -91,6 +95,8 @@ export function PatternDialog({ initial, bpm, title, isUpdate, note, onCommit, o
   const velocityRow = useRef<string | null>(null);
   // Whether the chord and arpeggio panel is open.
   const [chordsOpen, setChordsOpen] = useState(false);
+  // What a change of step size did to a row's steps, until the next change.
+  const [gridNote, setGridNote] = useState<string | null>(null);
 
   // While a drag paints across steps, every cell it enters takes this value.
   const paint = useRef<boolean | null>(null);
@@ -322,6 +328,25 @@ export function PatternDialog({ initial, bpm, title, isUpdate, note, onCommit, o
       bars: current.sections?.length ? current.bars : Math.max(current.bars, bars),
       rows: current.rows.map((row) => (row.id === id ? { ...row, ...resizeRow(row, bars) } : row)),
     }));
+
+  /** Puts a row on another grid, saying if any steps had to move or merge. */
+  const setRowDivision = (id: string, division: StepDivision) => {
+    const row = pattern.rows.find((r) => r.id === id);
+    if (!row || (row.division ?? "sixteenth") === division) return;
+    const { changes, moved, dropped } = changeDivision(row, division);
+    setPattern((current) => ({
+      ...current,
+      rows: current.rows.map((r) => (r.id === id ? { ...r, ...changes } : r)),
+    }));
+    const label = DIVISIONS.find((d) => d.id === division)?.label ?? division;
+    setGridNote(
+      moved === 0
+        ? null
+        : `${moved} ${moved === 1 ? "step" : "steps"} moved to the nearest ${label} step${
+            dropped > 0 ? `; ${dropped} landed on a step already lit and ${dropped === 1 ? "was" : "were"} merged` : ""
+          }.`,
+    );
+  };
 
   const longestRow = longestRowBars(pattern);
   const longestPlaying = longestPlayingBars(pattern);
@@ -701,6 +726,20 @@ export function PatternDialog({ initial, bpm, title, isUpdate, note, onCommit, o
                     ))}
                   </select>
 
+                  <select
+                    className="pattern__division"
+                    value={row.division ?? "sixteenth"}
+                    onChange={(event) => setRowDivision(row.id, event.target.value as StepDivision)}
+                    title={`Step size: ${DIVISIONS.find((d) => d.id === (row.division ?? "sixteenth"))?.title}. Changing it moves each step to the nearest one on the new grid.`}
+                    aria-label="Step size"
+                  >
+                    {DIVISIONS.map((d) => (
+                      <option key={d.id} value={d.id} title={d.title}>
+                        {d.label}
+                      </option>
+                    ))}
+                  </select>
+
                   <input
                     type="range"
                     className="pattern__gain"
@@ -781,89 +820,97 @@ export function PatternDialog({ initial, bpm, title, isUpdate, note, onCommit, o
                           {rowBars(row) > 1 ? bar + 1 : ""}
                         </span>
                       )}
-                      {row.steps.slice(bar * STEPS_PER_BAR, (bar + 1) * STEPS_PER_BAR).map((on, offset) => {
-                        const index = bar * STEPS_PER_BAR + offset;
-                        const tuned = rowIsTuned(row);
-                        const note = stepNote(row, index);
-                        const melodic = on && tuned;
-                        const slid = on && canSlide(row) && slideAt(row, index);
-                        return (
-                          <button
-                            key={index}
-                            type="button"
-                            className={`pattern__step${on ? " pattern__step--on" : ""}${
-                              offset % 4 === 0 ? " pattern__step--beat" : ""
-                            }${editing === "velocity" ? " pattern__step--velocity" : ""}${
-                              slid ? " pattern__step--slide" : ""
-                            }`}
-                            style={
-                              on
-                                ? ({ ["--velocity" as string]: velocityAt(row, index) } as React.CSSProperties)
-                                : undefined
-                            }
-                            data-nudge={melodic ? "" : undefined}
-                            data-row={row.id}
-                            data-step={index}
-                            onPointerDown={(event) => {
-                              event.preventDefault();
-                              // Touch pointers capture themselves; release so the
-                              // drag can paint the neighbouring steps.
-                              event.currentTarget.releasePointerCapture?.(event.pointerId);
-                              if (editing === "velocity") {
-                                velocityRow.current = row.id;
-                                setVelocity(row.id, index, velocityFromPointer(event));
-                                return;
-                              }
-                              if (editing === "slide") {
-                                if (!canSlide(row)) return;
-                                const turnOn = !slid;
-                                slidePaint.current = { row: row.id, on: turnOn };
-                                setSlide(row.id, index, turnOn);
-                                return;
-                              }
-                              // A lit step on another note takes the brush note
-                              // instead of switching off.
-                              const value = melodic && note !== row.note ? true : !on;
-                              paint.current = value;
-                              setStep(row.id, index, value);
-                            }}
-                            onPointerEnter={() => {
-                              if (paint.current !== null) setStep(row.id, index, paint.current);
-                              // A slide drag marks lit steps on its own row.
-                              if (slidePaint.current?.row === row.id && on) {
-                                setSlide(row.id, index, slidePaint.current.on);
-                              }
-                            }}
-                            onPointerMove={(event) => {
-                              // A velocity drag sets each lit step it crosses on its own row.
-                              if (velocityRow.current !== row.id || !on) return;
-                              setVelocity(row.id, index, velocityFromPointer(event));
-                            }}
-                            onKeyDown={(event) => {
-                              if (!melodic) return;
-                              if (event.key === "ArrowUp" || event.key === "ArrowDown") {
-                                event.preventDefault();
-                                nudgeStep(row.id, index, event.key === "ArrowUp" ? 1 : -1);
-                              }
-                            }}
-                            title={
-                              editing === "velocity" && on
-                                ? `Velocity ${Math.round(velocityAt(row, index) * 100)}% · drag up or down`
-                                : slid
-                                  ? `Slides in${hasNoteBefore(row, index) ? "" : " from the row's last note as it loops round (the very first time, it just plays)"} · ${noteName(note)}`
-                                  : melodic
-                                  ? `${noteName(note)} · scroll or ↑/↓ to change`
-                                  : undefined
-                            }
-                            aria-label={`${rowBars(row) > 1 ? `Bar ${bar + 1}, step ${offset + 1}` : `Step ${index + 1}`}${
-                              melodic ? `, ${noteName(note)}` : ""
-                            }${slid ? ", slides in" : ""}`}
-                            aria-pressed={on}
-                          >
-                            {melodic ? noteName(note) : null}
-                          </button>
-                        );
-                      })}
+                      {beatsOf(row, bar).map(({ beat, from, to }) => (
+                        <div
+                          key={beat}
+                          className={`pattern__beat${stepsPerBeat(row) > 4 ? " pattern__beat--dense" : ""}`}
+                        >
+                          {row.steps.slice(from, to).map((on, k) => {
+                            const index = from + k;
+                            const offset = index - bar * stepsPerBar(row);
+                            const tuned = rowIsTuned(row);
+                            const note = stepNote(row, index);
+                            const melodic = on && tuned;
+                            const slid = on && canSlide(row) && slideAt(row, index);
+                            return (
+                              <button
+                                key={index}
+                                type="button"
+                                className={`pattern__step${on ? " pattern__step--on" : ""}${
+                                  k === 0 ? " pattern__step--beat" : ""
+                                }${editing === "velocity" ? " pattern__step--velocity" : ""}${
+                                  slid ? " pattern__step--slide" : ""
+                                }`}
+                                style={
+                                  on
+                                    ? ({ ["--velocity" as string]: velocityAt(row, index) } as React.CSSProperties)
+                                    : undefined
+                                }
+                                data-nudge={melodic ? "" : undefined}
+                                data-row={row.id}
+                                data-step={index}
+                                onPointerDown={(event) => {
+                                  event.preventDefault();
+                                  // Touch pointers capture themselves; release so the
+                                  // drag can paint the neighbouring steps.
+                                  event.currentTarget.releasePointerCapture?.(event.pointerId);
+                                  if (editing === "velocity") {
+                                    velocityRow.current = row.id;
+                                    setVelocity(row.id, index, velocityFromPointer(event));
+                                    return;
+                                  }
+                                  if (editing === "slide") {
+                                    if (!canSlide(row)) return;
+                                    const turnOn = !slid;
+                                    slidePaint.current = { row: row.id, on: turnOn };
+                                    setSlide(row.id, index, turnOn);
+                                    return;
+                                  }
+                                  // A lit step on another note takes the brush note
+                                  // instead of switching off.
+                                  const value = melodic && note !== row.note ? true : !on;
+                                  paint.current = value;
+                                  setStep(row.id, index, value);
+                                }}
+                                onPointerEnter={() => {
+                                  if (paint.current !== null) setStep(row.id, index, paint.current);
+                                  // A slide drag marks lit steps on its own row.
+                                  if (slidePaint.current?.row === row.id && on) {
+                                    setSlide(row.id, index, slidePaint.current.on);
+                                  }
+                                }}
+                                onPointerMove={(event) => {
+                                  // A velocity drag sets each lit step it crosses on its own row.
+                                  if (velocityRow.current !== row.id || !on) return;
+                                  setVelocity(row.id, index, velocityFromPointer(event));
+                                }}
+                                onKeyDown={(event) => {
+                                  if (!melodic) return;
+                                  if (event.key === "ArrowUp" || event.key === "ArrowDown") {
+                                    event.preventDefault();
+                                    nudgeStep(row.id, index, event.key === "ArrowUp" ? 1 : -1);
+                                  }
+                                }}
+                                title={
+                                  editing === "velocity" && on
+                                    ? `Velocity ${Math.round(velocityAt(row, index) * 100)}% · drag up or down`
+                                    : slid
+                                      ? `Slides in${hasNoteBefore(row, index) ? "" : " from the row's last note as it loops round (the very first time, it just plays)"} · ${noteName(note)}`
+                                      : melodic
+                                      ? `${noteName(note)} · scroll or ↑/↓ to change`
+                                      : undefined
+                                }
+                                aria-label={`${rowBars(row) > 1 ? `Bar ${bar + 1}, step ${offset + 1}` : `Step ${index + 1}`}${
+                                  melodic ? `, ${noteName(note)}` : ""
+                                }${slid ? ", slides in" : ""}`}
+                                aria-pressed={on}
+                              >
+                                {melodic && stepsPerBeat(row) <= 4 ? noteName(note) : null}
+                              </button>
+                            );
+                          })}
+                        </div>
+                      ))}
                     </div>
                   ))}
                 </div>
@@ -879,6 +926,7 @@ export function PatternDialog({ initial, bpm, title, isUpdate, note, onCommit, o
         </div>
 
         {note && <p className="pattern__note-text">{note}</p>}
+        {gridNote && <p className="pattern__note-text">{gridNote}</p>}
 
         <div className="pattern__footer">
           <button
@@ -899,7 +947,7 @@ export function PatternDialog({ initial, bpm, title, isUpdate, note, onCommit, o
           </button>
           <span className="pattern__hint">
             Click or drag across steps · on instruments, pick a note then paint; scroll a step to
-            change its note · {STEPS_PER_BAR} steps = 1 bar · set a row to 2–8 bars to change the tune
+            change its note · each row picks its step size (1/16, 1/32 or triplets) · set a row to 2–8 bars to change the tune
             each bar while the beat repeats
           </span>
           <div className="pattern__footer-actions">
@@ -928,6 +976,17 @@ export function PatternDialog({ initial, bpm, title, isUpdate, note, onCommit, o
       )}
     </div>
   );
+}
+
+/** The beats of one bar of a row, as ranges of its steps. */
+function beatsOf(row: PatternRow, bar: number): { beat: number; from: number; to: number }[] {
+  const perBeat = stepsPerBeat(row);
+  const start = bar * stepsPerBar(row);
+  return Array.from({ length: BEATS_PER_BAR }, (_, beat) => ({
+    beat,
+    from: start + beat * perBeat,
+    to: start + (beat + 1) * perBeat,
+  }));
 }
 
 /** Each bar of the row, one line of steps apiece. */

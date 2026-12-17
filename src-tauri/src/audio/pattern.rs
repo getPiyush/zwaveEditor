@@ -25,7 +25,8 @@ const MAX_BARS: u32 = 200;
 /// the same as the whole pattern, and edits stay quick however long it is.
 pub const PREVIEW_BARS: u32 = 8;
 
-/// One row of the grid is a sixteenth note per step.
+/// The pattern's own grid is a sixteenth note per step; a row may use a
+/// finer or a triplet grid of its own (see `Division`).
 const STEPS_PER_BEAT: f64 = 4.0;
 
 /// A bar of 4/4 in sixteenth-note steps.
@@ -33,7 +34,58 @@ pub const STEPS_PER_BAR: usize = 16;
 
 /// The longest a single row can be before it loops: eight bars, so a melody
 /// fits inside the preview loop.
-pub const MAX_ROW_STEPS: usize = STEPS_PER_BAR * PREVIEW_BARS as usize;
+pub const MAX_ROW_BARS: usize = PREVIEW_BARS as usize;
+
+/// How finely a row's steps divide the beat.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Deserialize)]
+#[cfg_attr(test, derive(ts_rs::TS), ts(export, rename = "StepDivision"))]
+#[serde(rename_all = "camelCase")]
+pub enum Division {
+    /// Four steps a beat: the usual grid.
+    #[default]
+    Sixteenth,
+    /// Eight a beat, for hat rolls and fast fills.
+    ThirtySecond,
+    /// Three a beat: eighth-note triplets, for shuffles and 12/8 feels.
+    EighthTriplet,
+    /// Six a beat: sixteenth-note triplets, for trap hats and rolls.
+    SixteenthTriplet,
+}
+
+impl Division {
+    pub fn steps_per_beat(self) -> usize {
+        match self {
+            Division::Sixteenth => 4,
+            Division::ThirtySecond => 8,
+            Division::EighthTriplet => 3,
+            Division::SixteenthTriplet => 6,
+        }
+    }
+
+    pub fn steps_per_bar(self) -> usize {
+        4 * self.steps_per_beat()
+    }
+
+    fn is_triplet(self) -> bool {
+        matches!(self, Division::EighthTriplet | Division::SixteenthTriplet)
+    }
+
+    /// How far swing pushes step `index`, in seconds. Swing bends time within
+    /// each pair of sixteenths so the second lands later; thirty-seconds
+    /// follow the same bend, keeping their order. Triplets already swing, so
+    /// they are left as they are.
+    fn swing_offset(self, index: usize, swing: f64, sixteenth: f64) -> f64 {
+        if swing <= 0.0 || self.is_triplet() {
+            return 0.0;
+        }
+        // Where the step falls within its pair of sixteenths, in sixteenths (0..2).
+        let per_sixteenth = self.steps_per_beat() / 4;
+        let t = (index % (2 * per_sixteenth)) as f64 / per_sixteenth as f64;
+        let push = swing * 0.5;
+        let warped = if t < 1.0 { t * (1.0 + push) } else { 1.0 + push + (t - 1.0) * (1.0 - push) };
+        (warped - t) * sixteenth
+    }
+}
 
 /// Where a summed pattern is pulled back to if the rows add up past it.
 const PATTERN_CEILING: f32 = 0.98;
@@ -99,6 +151,18 @@ pub struct PatternRow {
     pub choke: bool,
     #[serde(default)]
     pub muted: bool,
+    /// The row's grid: sixteenths unless it says otherwise. Its steps run
+    /// `division.steps_per_bar()` to the bar.
+    #[serde(default)]
+    #[cfg_attr(test, ts(as = "Option<Division>", optional))]
+    pub division: Division,
+}
+
+impl PatternRow {
+    /// Seconds between this row's steps at `bpm`.
+    pub fn step_seconds(&self, bpm: f64) -> f64 {
+        60.0 / bpm / self.division.steps_per_beat() as f64
+    }
 }
 
 fn unity() -> f32 {
@@ -173,16 +237,16 @@ impl Pattern {
         }
     }
 
-    /// For each step of the clip, the step within its playing section, or
-    /// None in a gap.
-    fn section_steps(&self) -> Vec<Option<usize>> {
+    /// For each step of the clip, on a grid of `per_bar` steps a bar, the
+    /// step within its playing section, or None in a gap.
+    fn section_steps(&self, per_bar: usize) -> Vec<Option<usize>> {
         if self.sections.is_empty() {
-            return (0..self.total_steps()).map(Some).collect();
+            return (0..per_bar * self.bars as usize).map(Some).collect();
         }
         self.sections
             .iter()
             .flat_map(|section| {
-                let steps = STEPS_PER_BAR * section.bars as usize;
+                let steps = per_bar * section.bars as usize;
                 (0..steps).map(move |i| (!section.rest).then_some(i))
             })
             .collect()
@@ -210,11 +274,8 @@ impl Pattern {
         if self.rows.is_empty() {
             return Err("the pattern has no rows".to_string());
         }
-        if self.rows.iter().any(|r| r.steps.len() > MAX_ROW_STEPS) {
-            return Err(format!(
-                "a row can be at most {} bars long",
-                MAX_ROW_STEPS / STEPS_PER_BAR
-            ));
+        if self.rows.iter().any(|r| r.steps.len() > MAX_ROW_BARS * r.division.steps_per_bar()) {
+            return Err(format!("a row can be at most {MAX_ROW_BARS} bars long"));
         }
         Ok(())
     }
@@ -237,9 +298,10 @@ pub fn render_with(pattern: &Pattern, progress: &Progress) -> Result<DecodedAudi
     if total == 0 {
         return Err("the pattern is too short to render".to_string());
     }
-    let step = pattern.step_seconds();
+    let sixteenth = pattern.step_seconds();
     let swing = pattern.swing.clamp(0.0, 1.0) as f64;
-    let section_steps = pattern.section_steps();
+    // Rows on the same grid share their section layout.
+    let mut grids: HashMap<usize, Vec<Option<usize>>> = HashMap::new();
 
     let mut left = vec![0.0f32; total];
     let mut right = vec![0.0f32; total];
@@ -255,6 +317,11 @@ pub fn render_with(pattern: &Pattern, progress: &Progress) -> Result<DecodedAudi
         // put, so a centred row sounds exactly as it does without one.
         let pan = row.pan.clamp(-1.0, 1.0);
         let (left_gain, right_gain) = ((1.0 - pan).min(1.0), (1.0 + pan).min(1.0));
+        let division = row.division;
+        let step = row.step_seconds(pattern.bpm);
+        let section_steps = grids
+            .entry(division.steps_per_bar())
+            .or_insert_with(|| pattern.section_steps(division.steps_per_bar()));
 
         // Every onset in the whole clip, in frames, with the note it plays.
         // The row loops on its own length, so a one-bar drum row and a
@@ -279,7 +346,7 @@ pub fn render_with(pattern: &Pattern, progress: &Progress) -> Result<DecodedAudi
             if !row.steps[index] {
                 continue;
             }
-            let swung = if step_index % 2 == 1 { swing * step * 0.5 } else { 0.0 };
+            let swung = division.swing_offset(step_index, swing, sixteenth);
             let seconds = step_index as f64 * step + swung;
             let note = row.step_notes.get(index).copied().flatten().unwrap_or(row.note);
             let velocity = row
@@ -461,6 +528,7 @@ mod tests {
             slides: Vec::new(),
             choke: false,
             muted: false,
+            division: Division::Sixteenth,
         }
     }
 
@@ -847,11 +915,93 @@ mod tests {
     #[test]
     fn rows_are_at_most_eight_bars() {
         let mut r = row(Voice::Piano, &[0]);
-        r.steps = vec![false; MAX_ROW_STEPS];
+        r.steps = vec![false; MAX_ROW_BARS * STEPS_PER_BAR];
+        r.steps[0] = true;
+        assert!(pattern(vec![r.clone()], 8).validate().is_ok());
+        r.steps.push(false);
+        assert!(pattern(vec![r.clone()], 8).validate().is_err());
+
+        // Eight bars of thirty-seconds is twice the steps.
+        r.division = Division::ThirtySecond;
+        r.steps = vec![false; MAX_ROW_BARS * 32];
         r.steps[0] = true;
         assert!(pattern(vec![r.clone()], 8).validate().is_ok());
         r.steps.push(false);
         assert!(pattern(vec![r], 8).validate().is_err());
+    }
+
+    /// Where each hit of a one-row pattern starts, in frames.
+    fn onsets(r: PatternRow, bars: u32) -> Vec<usize> {
+        let audio = render(&pattern(vec![r], bars)).unwrap();
+        let left = &audio.channels[0];
+        let mut found = Vec::new();
+        let mut quiet = 0usize;
+        for (i, s) in left.iter().enumerate() {
+            if s.abs() > 1e-3 {
+                if quiet > 200 || found.is_empty() {
+                    found.push(i);
+                }
+                quiet = 0;
+            } else {
+                quiet += 1;
+            }
+        }
+        found
+    }
+
+    fn grid_row(division: Division, on: &[usize]) -> PatternRow {
+        let mut r = row(Voice::ClosedHat, &[]);
+        r.division = division;
+        r.steps = vec![false; division.steps_per_bar()];
+        for &i in on {
+            r.steps[i] = true;
+        }
+        r
+    }
+
+    #[test]
+    fn thirty_seconds_and_triplets_land_on_their_own_grids() {
+        let beat = 60.0 / 90.0 * PATTERN_RATE as f64;
+        let at = |fraction: f64| (beat * fraction).round() as usize;
+        let near = |got: &[usize], want: &[usize]| {
+            got.len() == want.len() && got.iter().zip(want).all(|(g, w)| g.abs_diff(*w) <= 2)
+        };
+
+        let thirty_seconds = onsets(grid_row(Division::ThirtySecond, &[1, 3, 8]), 1);
+        assert!(near(&thirty_seconds, &[at(0.125), at(0.375), at(1.0)]), "{thirty_seconds:?}");
+
+        let eighth_triplets = onsets(grid_row(Division::EighthTriplet, &[0, 1, 2, 4]), 1);
+        assert!(near(&eighth_triplets, &[0, at(1.0 / 3.0), at(2.0 / 3.0), at(4.0 / 3.0)]), "{eighth_triplets:?}");
+
+        let sixteenth_triplets = onsets(grid_row(Division::SixteenthTriplet, &[5, 7]), 1);
+        assert!(near(&sixteenth_triplets, &[at(5.0 / 6.0), at(7.0 / 6.0)]), "{sixteenth_triplets:?}");
+
+        // A one-bar triplet row loops every bar of a longer pattern.
+        let looped = onsets(grid_row(Division::EighthTriplet, &[2]), 2);
+        assert!(near(&looped, &[at(2.0 / 3.0), at(4.0 + 2.0 / 3.0)]), "{looped:?}");
+    }
+
+    #[test]
+    fn swing_bends_thirty_seconds_in_order_and_leaves_triplets_alone() {
+        let swung = |r: PatternRow| {
+            let mut p = pattern(vec![r], 1);
+            p.swing = 1.0;
+            let audio = render(&p).unwrap();
+            first_onset(&audio.channels[0])
+        };
+        let sixteenth = 60.0 / 90.0 / 4.0 * PATTERN_RATE as f64;
+        // Full swing puts the off-beat sixteenth a third of the way late
+        // (half a step), and the thirty-seconds either side follow in order.
+        let before = swung(grid_row(Division::ThirtySecond, &[1])) as f64;
+        let middle = swung(grid_row(Division::ThirtySecond, &[2])) as f64;
+        let after = swung(grid_row(Division::ThirtySecond, &[3])) as f64;
+        assert!((middle - sixteenth * 1.5).abs() < 3.0, "middle {middle}");
+        assert!((before - sixteenth * 0.75).abs() < 3.0, "before {before}");
+        assert!((after - sixteenth * 1.75).abs() < 3.0, "after {after}");
+        assert!(before < middle && middle < after);
+
+        let triplet = swung(grid_row(Division::EighthTriplet, &[1])) as f64;
+        assert!((triplet - sixteenth * 4.0 / 3.0).abs() < 3.0, "triplet {triplet}");
     }
 
     #[test]

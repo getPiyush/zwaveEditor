@@ -38,6 +38,7 @@ import type { EqSettings } from "./bindings/EqSettings";
 import type { DriveSettings } from "./bindings/DriveSettings";
 import type { DriveMode } from "./bindings/DriveMode";
 import type { CompSettings } from "./bindings/CompSettings";
+import type { StepDivision } from "./bindings/StepDivision";
 import type { GainMatch } from "./bindings/GainMatch";
 import type { LoudnessReading } from "./bindings/LoudnessReading";
 import type { LoudnessReport } from "./bindings/LoudnessReport";
@@ -67,6 +68,7 @@ export type {
   Pattern,
   PatternRow,
   PatternSection,
+  StepDivision,
   PeakData,
   Phrase,
   PreviewState,
