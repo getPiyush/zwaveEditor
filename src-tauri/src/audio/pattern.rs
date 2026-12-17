@@ -12,6 +12,7 @@ use serde::Deserialize;
 
 use super::decode::{self, DecodedAudio};
 use super::engine::sample_at;
+use super::patch::{self, Patch};
 use super::synth::{self, Voice};
 
 /// Patterns are rendered at this rate; the mixer resamples as it does for any clip.
@@ -46,6 +47,8 @@ const CHOKE_FADE_SECONDS: f64 = 0.006;
 pub enum RowSound {
     /// One of the built-in voices.
     Synth { voice: Voice },
+    /// The EDM synth, with the patch it plays.
+    Analog { patch: Patch },
     /// A one-shot loaded from a file. `name` is what the UI shows for it;
     /// rendering only needs the path.
     Sample {
@@ -267,7 +270,7 @@ pub fn render_with(pattern: &Pattern, progress: &Progress) -> Result<DecodedAudi
         for (k, &(start, note)) in starts.iter().enumerate() {
             let hit = match hits.entry(note.to_bits()) {
                 std::collections::hash_map::Entry::Occupied(entry) => entry.into_mut(),
-                std::collections::hash_map::Entry::Vacant(entry) => entry.insert(row_hit(row, note)?),
+                std::collections::hash_map::Entry::Vacant(entry) => entry.insert(row_hit(row, note, step)?),
             };
             // A choked hit plays until the next onset (wrapping), then fades.
             let limit = if row.choke && starts.len() > 1 {
@@ -322,8 +325,12 @@ impl Hit {
     }
 }
 
-fn row_hit(row: &PatternRow, note: f32) -> Result<Hit, String> {
+fn row_hit(row: &PatternRow, note: f32, step: f64) -> Result<Hit, String> {
     match &row.sound {
+        RowSound::Analog { patch } => {
+            let (left, right) = patch::render(patch, note, step, PATTERN_RATE);
+            Ok(Hit { left, right })
+        }
         RowSound::Synth { voice } => {
             let mono = synth::render(*voice, note, PATTERN_RATE);
             Ok(Hit {
@@ -582,6 +589,27 @@ mod tests {
         p.bars = 0;
         assert!(render(&p).is_err());
         assert!(render(&pattern(vec![], 1)).is_err());
+    }
+
+    #[test]
+    fn an_analog_row_holds_its_notes_for_their_length() {
+        let p: Pattern = serde_json::from_str(
+            r#"{"bpm": 120, "bars": 1, "swing": 0, "rows": [
+                {"sound": {"kind": "analog", "patch": {"wave": "saw", "voices": 7, "detune": 0.5,
+                  "attack": 0.001, "decay": 0, "sustain": 1, "release": 0.01, "length": 4}},
+                 "steps": [true, false, false, false, false, false, false, false,
+                           false, false, false, false, false, false, false, false], "note": 60}
+            ]}"#,
+        )
+        .unwrap();
+        assert!(matches!(p.rows[0].sound, RowSound::Analog { .. }));
+        let audio = render(&p).unwrap();
+        let left = &audio.channels[0];
+        let rate = PATTERN_RATE as f64;
+        // Four sixteenths at 120 BPM is half a second: sound inside, silence after.
+        let level = |from: f64, to: f64| peak(&left[(from * rate) as usize..(to * rate) as usize]);
+        assert!(level(0.4, 0.45) > 0.1, "still held");
+        assert!(level(0.6, 1.9) < 1e-4, "released");
     }
 
     #[test]

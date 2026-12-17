@@ -3036,3 +3036,85 @@ button:disabled {
   letter-spacing: 0.04em;
   color: rgba(255, 255, 255, 0.55);
 }
+
+/* The EDM synth's settings, opened under its pattern row. */
+.pattern__row--synth {
+  flex-wrap: wrap;
+}
+
+.synth {
+  flex-basis: 100%;
+  max-width: 900px;
+  box-sizing: border-box;
+  /* Stays in view when the step grid is scrolled sideways. */
+  position: sticky;
+  left: 0;
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 6px 18px;
+  padding: 10px 12px;
+  margin: 2px 0 6px;
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  background: rgba(255, 255, 255, 0.03);
+}
+
+.synth__group {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  min-width: 0;
+}
+
+.synth__heading {
+  font-size: 11px;
+  font-weight: 600;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+  color: rgba(255, 255, 255, 0.55);
+}
+
+.synth__waves,
+.synth__presets {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+  align-items: center;
+}
+
+.synth__presets {
+  grid-column: 1 / -1;
+  padding-top: 6px;
+  border-top: 1px solid rgba(255, 255, 255, 0.06);
+}
+
+.synth__wave--on {
+  background: var(--accent);
+  border-color: var(--accent);
+  color: #fff;
+}
+
+.synth__control {
+  display: grid;
+  grid-template-columns: 66px minmax(0, 1fr) 62px;
+  align-items: center;
+  gap: 6px;
+  font-size: 11px;
+}
+
+.synth__label {
+  color: rgba(255, 255, 255, 0.65);
+  font-size: 11px;
+}
+
+.synth__value {
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+  color: rgba(255, 255, 255, 0.8);
+}
+
+@media (max-width: 900px) {
+  .synth {
+    grid-template-columns: 1fr;
+  }
+}

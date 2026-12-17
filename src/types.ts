@@ -26,7 +26,9 @@ import type { RecordedSample } from "./bindings/RecordedSample";
 import type { RecordingSource } from "./bindings/RecordingSource";
 import type { RowSound } from "./bindings/RowSound";
 import type { SavedPattern } from "./bindings/SavedPattern";
+import type { SynthPatch } from "./bindings/SynthPatch";
 import type { SynthVoice } from "./bindings/SynthVoice";
+import type { SynthWave } from "./bindings/SynthWave";
 import type { TrackFx } from "./bindings/TrackFx";
 import type { TransportState } from "./bindings/TransportState";
 import type { TuneInfo } from "./bindings/TuneInfo";
@@ -60,7 +62,9 @@ export type {
   RecordingSource,
   RowSound,
   SavedPattern,
+  SynthPatch,
   SynthVoice,
+  SynthWave,
   TrackFx,
   TransportState,
   TuneInfo,

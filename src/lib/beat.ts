@@ -9,6 +9,7 @@ import type {
   SnapDivision,
   SynthVoice,
 } from "../types";
+import { patchLabel, presetOf } from "./synthPatch";
 
 /** Everything here is 4/4: four beats to a bar, four sixteenths to a beat. */
 export const BEATS_PER_BAR = 4;
@@ -181,17 +182,19 @@ export function voiceInfo(voice: SynthVoice): VoiceInfo {
 }
 
 export function soundLabel(sound: RowSound): string {
+  if (sound.kind === "analog") return patchLabel(sound.patch);
   return sound.kind === "synth" ? voiceInfo(sound.voice).label : sound.name;
 }
 
 /** Whether the row's note control does anything. */
 export function rowIsTuned(row: PatternRow): boolean {
-  return row.sound.kind === "sample" || voiceInfo(row.sound.voice).tuned;
+  return row.sound.kind !== "synth" || voiceInfo(row.sound.voice).tuned;
 }
 
 /** The note range offered for a row: each voice's natural register. */
 export function noteRange(row: PatternRow): [number, number] {
   if (row.sound.kind === "sample") return [36, 84];
+  if (row.sound.kind === "analog") return presetOf(row.sound.patch)?.range ?? [24, 96];
   return voiceInfo(row.sound.voice).range;
 }
 

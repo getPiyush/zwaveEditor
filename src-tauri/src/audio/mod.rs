@@ -7,6 +7,7 @@ pub mod export;
 pub mod fx;
 pub mod history;
 pub mod master;
+pub mod patch;
 pub mod pattern;
 pub mod peaks;
 pub mod progress;

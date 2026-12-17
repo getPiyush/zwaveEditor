@@ -27,9 +27,11 @@ import {
   VOICE_GROUPS,
   voiceInfo,
 } from "../lib/beat";
+import { presetOf, SYNTH_PRESETS, synthPreset } from "../lib/synthPatch";
 import { moveItem, useReorder } from "../lib/useReorder";
 import type { Pattern, PatternRow, RecordedSample, SynthVoice } from "../types";
 import { RecordingDialog } from "./RecordingDialog";
+import { SynthPatchEditor } from "./SynthPatchEditor";
 
 interface Props {
   initial: Pattern;
@@ -53,6 +55,9 @@ const MAX_BARS = 200;
 const PREVIEW_DEBOUNCE_MS = 120;
 
 const SAMPLE_OPTION = "__sample__";
+/** Sound menu values for the EDM synth: a preset's id after this, or "custom". */
+const ANALOG_PREFIX = "analog:";
+const ANALOG_CUSTOM = `${ANALOG_PREFIX}custom`;
 const RECORD_OPTION = "__record__";
 /** Where a take goes when it isn't replacing an existing row's sound. */
 const NEW_ROW = "__new__";
@@ -73,6 +78,8 @@ export function PatternDialog({ initial, bpm, title, isUpdate, note, onCommit, o
   const [error, setError] = useState<string | null>(null);
   // The row a take is being recorded for, or NEW_ROW.
   const [recordFor, setRecordFor] = useState<string | null>(null);
+  // The synth row whose settings are open under it.
+  const [synthOpen, setSynthOpen] = useState<string | null>(null);
 
   // While a drag paints across steps, every cell it enters takes this value.
   const paint = useRef<boolean | null>(null);
@@ -209,6 +216,18 @@ export function PatternDialog({ initial, bpm, title, isUpdate, note, onCommit, o
       } catch (err) {
         setError(err instanceof Error ? err.message : String(err));
       }
+      return;
+    }
+    if (value.startsWith(ANALOG_PREFIX)) {
+      const preset = synthPreset(value.slice(ANALOG_PREFIX.length));
+      if (!preset) return;
+      updateRow(row.id, {
+        sound: { kind: "analog", patch: preset.patch },
+        ...transposeRow(row, preset.note - row.note),
+        choke: preset.choke,
+        gain: preset.gain,
+      });
+      setSynthOpen(row.id);
       return;
     }
     const info = voiceInfo(value as SynthVoice);
@@ -418,7 +437,9 @@ export function PatternDialog({ initial, bpm, title, isUpdate, note, onCommit, o
             {pattern.rows.map((row, rowIndex) => (
               <div
                 key={row.id}
-                className={`pattern__row${row.muted ? " pattern__row--muted" : ""}${reorder.itemClass(rowIndex)}`}
+                className={`pattern__row${row.muted ? " pattern__row--muted" : ""}${
+                  synthOpen === row.id && row.sound.kind === "analog" ? " pattern__row--synth" : ""
+                }${reorder.itemClass(rowIndex)}`}
               >
                 <div className="pattern__row-head">
                   <button
@@ -432,11 +453,27 @@ export function PatternDialog({ initial, bpm, title, isUpdate, note, onCommit, o
                   </button>
                   <select
                     className="pattern__sound"
-                    value={row.sound.kind === "synth" ? row.sound.voice : SAMPLE_OPTION}
+                    value={
+                      row.sound.kind === "synth"
+                        ? row.sound.voice
+                        : row.sound.kind === "analog"
+                          ? `${ANALOG_PREFIX}${presetOf(row.sound.patch)?.id ?? "custom"}`
+                          : SAMPLE_OPTION
+                    }
                     onChange={(event) => void changeSound(row, event.target.value)}
                     title={row.sound.kind === "sample" ? row.sound.path : undefined}
                     aria-label="Sound"
                   >
+                    <optgroup label="Synth (EDM)">
+                      {SYNTH_PRESETS.map((preset) => (
+                        <option key={preset.id} value={`${ANALOG_PREFIX}${preset.id}`}>
+                          {preset.label}
+                        </option>
+                      ))}
+                      {row.sound.kind === "analog" && !presetOf(row.sound.patch) && (
+                        <option value={ANALOG_CUSTOM}>Synth (custom)</option>
+                      )}
+                    </optgroup>
                     {VOICE_GROUPS.map(({ group, voices }) => (
                       <optgroup key={group} label={group}>
                         {voices.map((info) => (
@@ -534,6 +571,18 @@ export function PatternDialog({ initial, bpm, title, isUpdate, note, onCommit, o
                   >
                     M
                   </button>
+                  {row.sound.kind === "analog" ? (
+                    <button
+                      type="button"
+                      className={`toggle${synthOpen === row.id ? " toggle--on" : ""}`}
+                      onClick={() => setSynthOpen((open) => (open === row.id ? null : row.id))}
+                      title="Shape this synth: wave, voices, filter and envelope"
+                      aria-pressed={synthOpen === row.id}
+                      aria-label="Synth settings"
+                    >
+                      ⚙
+                    </button>
+                  ) : null}
                   <button
                     type="button"
                     className="track__icon pattern__remove"
@@ -602,6 +651,12 @@ export function PatternDialog({ initial, bpm, title, isUpdate, note, onCommit, o
                     </div>
                   ))}
                 </div>
+                {synthOpen === row.id && row.sound.kind === "analog" && (
+                  <SynthPatchEditor
+                    patch={row.sound.patch}
+                    onChange={(patch) => updateRow(row.id, { sound: { kind: "analog", patch } })}
+                  />
+                )}
               </div>
             ))}
           </div>
