@@ -3,6 +3,7 @@ import { useState } from "react";
 import { clampBpm, formatBarBeat, MAX_BPM, MIN_BPM, SNAP_OPTIONS } from "../lib/beat";
 import type { Playhead } from "../lib/playhead";
 import type { BeatSettings, SavedPattern, SnapDivision } from "../types";
+import { TRANSITIONS } from "../lib/transition";
 import { PlayheadText } from "./PlayheadText";
 
 interface Props {
@@ -14,6 +15,8 @@ interface Props {
   onOpenPattern: (id: string) => void;
   /** Opens the stem maker; missing while there are no tracks to make one of. */
   onMakeStem?: () => void;
+  /** Adds a snare roll, riser, downlifter or impact around the playhead (by its id in `TRANSITIONS`). */
+  onAddTransition: (id: string) => void;
 }
 
 /** Beat mode's toolbar: tempo, snap, the pattern maker, and the master bus. */
@@ -25,6 +28,7 @@ export function BeatBar({
   onNewPattern,
   onOpenPattern,
   onMakeStem,
+  onAddTransition,
 }: Props) {
   // What is typed into the tempo field, until it is committed.
   const [bpmDraft, setBpmDraft] = useState<string | null>(null);
@@ -122,6 +126,28 @@ export function BeatBar({
       >
         ⧉ Make stem
       </button>
+
+      <span className="beatbar__divider" aria-hidden="true" />
+
+      <select
+        value=""
+        onChange={(event) => onAddTransition(event.target.value)}
+        title="Add a snare roll or riser that builds into the playhead, or an impact or downlifter that lands on it. Put the playhead on the drop first."
+        aria-label="Add a transition"
+      >
+        <option value="" disabled hidden>
+          ⇗ Transitions
+        </option>
+        {TRANSITIONS.map(({ group, choices }) => (
+          <optgroup key={group} label={group}>
+            {choices.map((choice) => (
+              <option key={choice.id} value={choice.id}>
+                {choice.label}
+              </option>
+            ))}
+          </optgroup>
+        ))}
+      </select>
 
       <div className="beatbar__spacer" />
 

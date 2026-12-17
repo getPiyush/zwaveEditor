@@ -93,6 +93,7 @@ pub fn run() {
             commands::project::read_beats,
             commands::transport::set_master,
             commands::beat::render_pattern,
+            commands::beat::render_transition,
             commands::beat::preview_pattern,
             commands::beat::stop_pattern_preview,
             commands::beat::analyze_vocal,

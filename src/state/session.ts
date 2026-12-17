@@ -18,6 +18,7 @@ import {
   renameClip,
   renderMix,
   renderPattern,
+  renderTransition,
   setMix,
   transportPause,
   transportSeek,
@@ -25,6 +26,7 @@ import {
 } from "../lib/api";
 import { floorToBar, newPatternId, samePattern } from "../lib/beat";
 import { setFxTempo } from "../lib/fx";
+import { transitionStart, type TransitionChoice } from "../lib/transition";
 import { mixKey, newStemId, stemFamily, stemsUsedBy } from "../lib/stem";
 import { moveItem } from "../lib/useReorder";
 import { trackEnd } from "../lib/waveform";
@@ -563,6 +565,24 @@ export async function duplicateBeat(clipId: number): Promise<number | null> {
       next.splice(last < 0 ? next.length : last + 1, 0, copy);
       return next;
     });
+    set({ error: null });
+    return clip.id;
+  } catch (err) {
+    fail(err);
+    return null;
+  }
+}
+
+/**
+ * Adds a snare roll, riser, downlifter or impact at the session tempo, placed
+ * around the playhead (see `transitionStart`). Returns its clip id, or null.
+ */
+export async function addTransition(choice: TransitionChoice): Promise<number | null> {
+  const { bpm } = useBeat.getState().beat;
+  try {
+    const clip = await renderTransition(choice.kind, choice.bars, bpm, choice.label);
+    const offset = transitionStart(choice, await playheadNow(), bpm);
+    commitTracks("Add transition", (current) => [...current, newTrack(clip, { offset })]);
     set({ error: null });
     return clip.id;
   } catch (err) {

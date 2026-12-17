@@ -22,6 +22,24 @@ pub async fn render_pattern(
     .await
 }
 
+/// Renders a transition (a snare roll, riser, downlifter or impact) at the
+/// session tempo into a new clip, ready to be added as a track.
+#[tauri::command]
+pub async fn render_transition(
+    app: AppHandle,
+    kind: crate::audio::transition::Kind,
+    bars: u32,
+    bpm: f32,
+    name: String,
+) -> Result<ClipInfo, CommandError> {
+    off_main(app, move |app| {
+        let audio = crate::audio::transition::render(kind, bars, bpm)?;
+        let size = (audio.frame_count() * audio.channel_count() * 4) as u64;
+        insert_clip(&app.state(), audio, name.clone(), format!("transition://{name}"), size)
+    })
+    .await
+}
+
 /// Loops a pattern on its own, outside the timeline, so it can be heard while
 /// it is edited. Calling it again swaps the loop without restarting it.
 /// Starting the loop pauses the session, so the two don't play over each other.

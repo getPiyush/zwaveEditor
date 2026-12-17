@@ -7,6 +7,7 @@ import type { MenuItemState } from "../bindings/MenuItemState";
 import type { ProjectTrackSetting } from "../bindings/ProjectTrackSetting";
 import type { StemSetting } from "../bindings/StemSetting";
 import type { TrackSetting } from "../bindings/TrackSetting";
+import type { TransitionKind } from "../bindings/TransitionKind";
 import type { RecoveryInfo } from "../bindings/RecoveryInfo";
 import type { VoiceChain } from "../bindings/VoiceChain";
 import { withTempo } from "./fx";
@@ -619,6 +620,11 @@ export function setMaster(master: MasterBus): Promise<void> {
 /** Renders a step pattern into a new clip on the Rust side. */
 export function renderPattern(pattern: Pattern, name: string, job?: number): Promise<ClipInfo> {
   return invoke<ClipInfo>("render_pattern", { pattern, name, job: job ?? null });
+}
+
+/** Renders a snare roll, riser, downlifter or impact at a tempo into a new clip. */
+export function renderTransition(kind: TransitionKind, bars: number, bpm: number, name: string): Promise<ClipInfo> {
+  return invoke<ClipInfo>("render_transition", { kind, bars, bpm, name });
 }
 
 /** Loops a pattern on its own, outside the timeline. Call again to update it in place. */
