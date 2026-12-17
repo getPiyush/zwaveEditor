@@ -3499,3 +3499,110 @@ button:disabled {
   opacity: 0.35;
   pointer-events: none;
 }
+
+/* ---------- Loop region ---------- */
+
+.timeline__loop-row {
+  background: var(--surface);
+}
+
+.timeline__loop-toggle {
+  width: 18px;
+  height: 12px;
+  padding: 0;
+  font-size: 10px;
+  line-height: 10px;
+  border: 1px solid var(--border);
+  border-radius: 3px;
+  background: transparent;
+  color: rgba(255, 255, 255, 0.6);
+  cursor: pointer;
+}
+
+.timeline__loop-toggle:disabled {
+  opacity: 0.35;
+  cursor: default;
+}
+
+.timeline__loop-toggle.timeline__loop-toggle--on {
+  background: #3ec7a5;
+  border-color: #3ec7a5;
+  color: #0b0f16;
+}
+
+.loop {
+  position: relative;
+  height: 100%;
+  overflow: hidden;
+  cursor: crosshair;
+}
+
+.loop__region {
+  position: absolute;
+  top: 1px;
+  bottom: 1px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  box-sizing: border-box;
+  padding: 0 2px 0 6px;
+  border: 1px solid rgba(62, 199, 165, 0.6);
+  border-left-width: 3px;
+  border-right-width: 3px;
+  border-radius: 3px;
+  background: rgba(62, 199, 165, 0.12);
+  color: rgba(62, 199, 165, 0.85);
+  font-size: 9.5px;
+  font-weight: 600;
+  white-space: nowrap;
+  overflow: hidden;
+  cursor: grab;
+}
+
+.loop__region--on {
+  background: rgba(62, 199, 165, 0.55);
+  border-color: #3ec7a5;
+  color: #072019;
+}
+
+.loop__label {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  pointer-events: none;
+}
+
+.loop__clear {
+  padding: 0 2px;
+  border: none;
+  background: transparent;
+  color: inherit;
+  font-size: 11px;
+  line-height: 1;
+  cursor: pointer;
+  visibility: hidden;
+}
+
+.loop__region:hover .loop__clear {
+  visibility: visible;
+}
+
+.timeline__loop-shade {
+  position: absolute;
+  bottom: 0;
+  background: rgba(62, 199, 165, 0.06);
+  border-left: 1px solid rgba(62, 199, 165, 0.45);
+  border-right: 1px solid rgba(62, 199, 165, 0.45);
+  pointer-events: none;
+}
+
+.transport__loop {
+  font-size: 15px;
+  line-height: 1;
+}
+
+.transport .transport__loop--on,
+.transport .transport__loop--on:hover:not(:disabled) {
+  background: #3ec7a5;
+  border-color: #3ec7a5;
+  color: #0b0f16;
+}

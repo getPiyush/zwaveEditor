@@ -1,8 +1,10 @@
 import { create } from "zustand";
 
 import { transportPause, transportPlay, transportSeek, transportState } from "../lib/api";
+import { loopedPosition } from "../lib/loop";
 import { createPlayhead } from "../lib/playhead";
 import type { TransportState } from "../types";
+import { activeLoop } from "./loop";
 import { sessionDuration, useSession } from "./session";
 
 const POLL_MS = 120;
@@ -58,7 +60,9 @@ export function startTransport(): () => void {
   const tick = () => {
     const { position: base, at, playing, duration } = anchor;
     const elapsed = playing ? (performance.now() - at) / 1000 : 0;
-    playhead.set(Math.min(base + elapsed, duration || base + elapsed));
+    // Goes round the loop as the engine will, rather than overshooting until the next poll.
+    const position = loopedPosition(base, elapsed, activeLoop());
+    playhead.set(Math.min(position, duration || position));
     frame = requestAnimationFrame(tick);
   };
   frame = requestAnimationFrame(tick);

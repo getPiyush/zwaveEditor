@@ -64,6 +64,12 @@ pub fn transport_seek(seconds: f64, engine: State<AudioEngine>) {
     engine.mixer.seek(seconds);
 }
 
+/// Sets the stretch playback loops round; no end means no loop.
+#[tauri::command]
+pub fn transport_set_loop(start: Option<f64>, end: Option<f64>, engine: State<AudioEngine>) {
+    engine.mixer.set_loop(start.zip(end));
+}
+
 #[tauri::command]
 pub fn transport_state(engine: State<AudioEngine>) -> TransportState {
     let status = engine.status();

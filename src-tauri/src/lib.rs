@@ -45,6 +45,7 @@ pub fn run() {
             commands::transport::transport_play,
             commands::transport::transport_pause,
             commands::transport::transport_seek,
+            commands::transport::transport_set_loop,
             commands::transport::transport_state,
             commands::editing::delete_range,
             commands::editing::crop_range,

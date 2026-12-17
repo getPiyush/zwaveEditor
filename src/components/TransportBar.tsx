@@ -10,6 +10,9 @@ interface Props {
   onPlayPause: () => void;
   onStop: () => void;
   onRecord: () => void;
+  /** Whether playback is going round a loop. */
+  looping: boolean;
+  onLoop: () => void;
   onZoomIn: () => void;
   onZoomOut: () => void;
   onFit: () => void;
@@ -27,6 +30,8 @@ export function TransportBar({
   onPlayPause,
   onStop,
   onRecord,
+  looping,
+  onLoop,
   onZoomIn,
   onZoomOut,
   onFit,
@@ -70,6 +75,17 @@ export function TransportBar({
               className="transport__record"
             >
               <RecordIcon />
+            </button>
+            <button
+              type="button"
+              onClick={onLoop}
+              disabled={duration <= 0}
+              title={looping ? "Stop looping (L)" : "Loop (L): the marked loop, or the selection, section or bar at the playhead"}
+              aria-label="Loop"
+              aria-pressed={looping}
+              className={`transport__loop${looping ? " transport__loop--on" : ""}`}
+            >
+              ⟳
             </button>
           </div>
 

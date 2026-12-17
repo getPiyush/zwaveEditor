@@ -56,6 +56,8 @@ export const SHORTCUTS: Shortcut[] = [
   { keys: ["Home"], description: "Go to the start", command: "go-start" },
   { keys: ["End"], description: "Go to the end", command: "go-end" },
   { keys: ["r", "R"], description: "Record…", command: "record" },
+  { keys: ["l"], shift: false, description: "Loop on or off (loops the selection or the playhead's section if nothing is marked)", command: "loop" },
+  { keys: ["L"], shift: true, description: "Loop the selection, or the section or bar at the playhead", command: "loop-here" },
 ];
 
 function onKeyDown(event: KeyboardEvent) {

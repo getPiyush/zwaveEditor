@@ -23,6 +23,7 @@ import {
   useDuration,
   useSession,
 } from "../../state/session";
+import { moveLoop, setLoop, toggleLoop, useLoop } from "../../state/loop";
 import { playhead, seek, useTransport } from "../../state/transport";
 import { changeView, setFollowPlayhead, setHoverTime, useView } from "../../state/view";
 import { EmptySession } from "../EmptySession";
@@ -58,6 +59,7 @@ export function SessionMain() {
   const pickedBeats = useEditing((s) => s.pickedBeats);
   const markers = useSession((s) => s.markers);
   const transport = useTransport((s) => s.state);
+  const loop = useLoop();
 
   if (tracks.length === 0) {
     return (
@@ -106,6 +108,11 @@ export function SessionMain() {
           onMarkerAdd={addMarker}
           onMarkerChange={changeMarker}
           onMarkerRemove={removeMarker}
+          loop={loop.region}
+          loopEnabled={loop.enabled}
+          onLoopChange={setLoop}
+          onLoopMove={moveLoop}
+          onLoopToggle={toggleLoop}
         />
       </div>
 

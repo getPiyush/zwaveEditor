@@ -1,6 +1,7 @@
 import { useEditing } from "./editing";
 import { useSession } from "./session";
-import { pause, play, seek, useTransport } from "./transport";
+import { activeLoop } from "./loop";
+import { pause, play, playhead, seek, useTransport } from "./transport";
 import { setFollowPlayhead } from "./view";
 
 /** Space: plays or pauses. With a range selected, plays just that range from its top. */
@@ -17,6 +18,9 @@ export function togglePlay() {
     play(track.offset + selection.end);
     return;
   }
+  // With a loop on, playback starts inside it.
+  const loop = activeLoop();
+  if (loop && (playhead.get() < loop.start || playhead.get() >= loop.end)) seek(loop.start);
   play();
 }
 

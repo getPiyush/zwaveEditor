@@ -19,7 +19,9 @@ import {
   zoomView,
 } from "../lib/waveform";
 import type { AutomationParam, BeatSettings, Marker, Selection, Track, TuneDrop, ViewRange } from "../types";
+import type { LoopRegion } from "../lib/loop";
 import { AutomationLane } from "./AutomationLane";
+import { LoopRow } from "./LoopRow";
 import { MarkerRow } from "./MarkerRow";
 import { TrackHeader } from "./TrackHeader";
 import { TrackWaveform } from "./TrackWaveform";
@@ -67,6 +69,7 @@ function loadHeaderWidth(): number {
 const RULER_HEIGHT = 26;
 /** Height of the row of section markers above the ruler. */
 const MARKER_ROW_HEIGHT = 20;
+const LOOP_ROW_HEIGHT = 14;
 const TRACK_HEIGHT = 104;
 /** Height of a track's automation lane, when it is shown. */
 const LANE_HEIGHT = 72;
@@ -111,6 +114,12 @@ interface Props {
   onMarkerAdd: () => void;
   onMarkerChange: (id: string, changes: Partial<Pick<Marker, "name" | "startSecs">>) => void;
   onMarkerRemove: (id: string) => void;
+  /** The loop region, kept while looping is off. */
+  loop: LoopRegion | null;
+  loopEnabled: boolean;
+  onLoopChange: (region: LoopRegion | null) => void;
+  onLoopMove: (region: LoopRegion) => void;
+  onLoopToggle: () => void;
 }
 
 /** Below this many pixels a drag is treated as a click, not a selection. */
@@ -157,10 +166,15 @@ export function Timeline({
   onMarkerAdd,
   onMarkerChange,
   onMarkerRemove,
+  loop,
+  loopEnabled,
+  onLoopChange,
+  onLoopMove,
+  onLoopToggle,
 }: Props) {
   const showMarkers = beat !== undefined || markers.length > 0;
   // Everything above the first track: the marker row, if shown, and the ruler.
-  const headerHeight = RULER_HEIGHT + (showMarkers ? MARKER_ROW_HEIGHT : 0);
+  const headerHeight = RULER_HEIGHT + LOOP_ROW_HEIGHT + (showMarkers ? MARKER_ROW_HEIGHT : 0);
   const rootRef = useRef<HTMLDivElement>(null);
   const tracksRef = useRef<HTMLDivElement>(null);
   const reorder = useReorder(tracksRef, tracks.length, onTrackReorder);
@@ -521,6 +535,35 @@ export function Timeline({
           />
         </div>
       )}
+      <div className="timeline__ruler-row timeline__loop-row" style={{ height: LOOP_ROW_HEIGHT }}>
+        <div className="timeline__gutter-cell timeline__marker-head">
+          {!collapsed && <span className="timeline__marker-title">Loop</span>}
+          <button
+            type="button"
+            className={`timeline__loop-toggle${loopEnabled ? " timeline__loop-toggle--on" : ""}`}
+            onPointerDown={(event) => event.stopPropagation()}
+            onClick={onLoopToggle}
+            disabled={!loop}
+            aria-pressed={loopEnabled}
+            title={loop ? (loopEnabled ? "Stop looping (L)" : "Loop again (L)") : "Drag along the strip to mark a loop, or press Shift+L"}
+            aria-label="Loop on or off"
+          >
+            ⟳
+          </button>
+        </div>
+        <LoopRow
+          region={loop}
+          enabled={loopEnabled}
+          view={view}
+          width={laneWidth}
+          duration={duration}
+          markers={markers}
+          beat={beat}
+          onChange={onLoopChange}
+          onMove={onLoopMove}
+          onToggle={onLoopToggle}
+        />
+      </div>
       <div className="timeline__ruler-row">
         <div className="timeline__gutter-cell">
           <button
@@ -726,6 +769,19 @@ export function Timeline({
             />
           );
         })}
+        {loop && loopEnabled && loop.end > view.start && loop.start < view.end && (
+          <div
+            className="timeline__loop-shade"
+            style={{
+              top: headerHeight,
+              left: Math.max(0, timeToX(loop.start, view, laneWidth)),
+              width: Math.max(
+                0,
+                Math.min(laneWidth, timeToX(loop.end, view, laneWidth)) - Math.max(0, timeToX(loop.start, view, laneWidth)),
+              ),
+            }}
+          />
+        )}
         {hoverX !== null && (
           <div className="timeline__hover-line" style={{ transform: `translateX(${hoverX}px)` }} />
         )}

@@ -262,6 +262,11 @@ export function transportSeek(seconds: number): Promise<void> {
   return invoke("transport_seek", { seconds });
 }
 
+/** Sets the stretch playback loops round, or null for no loop. */
+export function transportSetLoop(region: { start: number; end: number } | null): Promise<void> {
+  return invoke("transport_set_loop", { start: region?.start ?? null, end: region?.end ?? null });
+}
+
 export function transportState(): Promise<TransportState> {
   return invoke<TransportState>("transport_state");
 }
