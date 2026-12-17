@@ -406,6 +406,17 @@ export function changeTrack(clipId: number, changes: Partial<Track>) {
   );
 }
 
+/** The same settings on several tracks (every copy on a beat's row), as one undo step. */
+export function changeTracks(clipIds: number[], changes: Partial<Track>) {
+  if (clipIds.length === 1) return changeTrack(clipIds[0], changes);
+  const ids = new Set(clipIds);
+  commitTracks(
+    changeLabel(changes),
+    (current) => current.map((track) => (ids.has(track.clip.id) ? { ...track, ...changes } : track)),
+    `tracks:${[...ids].sort((x, y) => x - y).join(",")}:${Object.keys(changes).sort().join(",")}`,
+  );
+}
+
 /**
  * Moves several tracks at once, as one undo step: a run of moves of the same
  * tracks (a drag) merges into one.
@@ -439,6 +450,18 @@ export function removeTrack(clipId: number) {
 
 export function reorderTracks(from: number, slot: number) {
   commitTracks("Reorder tracks", (current) => moveItem(current, from, slot));
+}
+
+/** Puts the tracks in this order, by clip id; any left out keep their place at the end. */
+export function orderTracks(clipIds: number[]) {
+  commitTracks("Reorder tracks", (current) => {
+    const byId = new Map(current.map((track) => [track.clip.id, track]));
+    const next = clipIds.flatMap((id) => byId.get(id) ?? []);
+    const placed = new Set(clipIds);
+    const rest = current.filter((track) => !placed.has(track.clip.id));
+    const result = [...next, ...rest];
+    return result.every((track, index) => track === current[index]) ? current : result;
+  });
 }
 
 export function addRecording(clip: ClipInfo) {

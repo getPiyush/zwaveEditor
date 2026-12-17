@@ -588,6 +588,16 @@ button:disabled {
   font-size: 12px;
 }
 
+.track__copies {
+  flex: none;
+  padding: 0 5px;
+  border-radius: 8px;
+  background: rgba(138, 185, 255, 0.14);
+  color: #8ab9ff;
+  font-size: 11px;
+  font-variant-numeric: tabular-nums;
+}
+
 .track__header--collapsed {
   align-items: center;
   padding: 6px 4px;
@@ -875,6 +885,13 @@ button:disabled {
 .track__canvas {
   display: block;
   width: 100%;
+}
+
+/* Beat mode: more copies of a beat on the same row, drawn over the first. */
+.track__lane > .track__canvas:not(:first-child) {
+  position: absolute;
+  top: 0;
+  left: 0;
 }
 
 /* The overlay only paints; pointer events are handled on the timeline root so
@@ -2981,6 +2998,12 @@ button:disabled {
 
 .track__grip--picked:hover {
   background: rgba(61, 139, 253, 0.45);
+}
+
+/* On a shared row, the copy the header is showing. */
+.track__grip--focused .track__grip-name {
+  font-weight: 600;
+  color: var(--text);
 }
 
 /* Beat mode: the gap before a beat, across the empty stretch ahead of it. */

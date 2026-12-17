@@ -31,6 +31,8 @@ interface Props {
   automated?: boolean;
   /** Beat mode's tempo, so delay times can land on the grid. */
   bpm?: number;
+  /** How many copies of the beat share this row; settings apply to them all. */
+  copies?: number;
 }
 
 export function TrackHeader({
@@ -50,6 +52,7 @@ export function TrackHeader({
   automationOpen = false,
   automated = false,
   bpm,
+  copies = 1,
 }: Props) {
   const { clip } = track;
   // The FX button, while its panel is open.
@@ -260,7 +263,7 @@ export function TrackHeader({
           type="button"
           className="track__icon track__remove"
           onClick={onRemove}
-          title="Remove track"
+          title={copies > 1 ? "Remove this copy (the one you last clicked on the row)" : "Remove track"}
           aria-label={`Remove ${clip.name}`}
         >
           ×
@@ -270,6 +273,17 @@ export function TrackHeader({
       <p className="track__meta">
         {formatTime(clip.durationSecs, 2)} · {formatSampleRate(clip.sampleRate)} ·{" "}
         {channelLayoutName(clip.channelCount)}
+        {copies > 1 && (
+          <>
+            {" "}
+            <span
+              className="track__copies"
+              title={`${copies} copies of this beat share the row. Volume, mute, solo and effects change them all; the name, start and × are for the copy you last clicked`}
+            >
+              ×{copies} copies
+            </span>
+          </>
+        )}
       </p>
 
       <div className="track__controls">

@@ -19,7 +19,8 @@ import {
   openStem,
   removeMarker,
   renameTrack,
-  reorderTracks,
+  orderTracks,
+  changeTracks,
   useDuration,
   useSession,
 } from "../../state/session";
@@ -87,6 +88,7 @@ export function SessionMain() {
           onViewChange={changeView}
           onSeek={seek}
           onTrackChange={changeTrack}
+          onTracksChange={changeTracks}
           onTrackRemove={deleteTrack}
           onTrackRename={renameTrack}
           onHoverTimeChange={setHoverTime}
@@ -100,7 +102,7 @@ export function SessionMain() {
           onTrackDuplicateBeat={beat ? duplicateBeatTrack : undefined}
           onTrackGenerateBeat={beat ? openBeatGenerator : undefined}
           onTrackOpenStem={mixingStem ? undefined : openStemTrack}
-          onTrackReorder={reorderTracks}
+          onTrackOrder={orderTracks}
           onMoveTracks={moveTracks}
           pickedBeats={beat ? pickedBeats : NO_PICKS}
           onPickBeat={pickBeat}

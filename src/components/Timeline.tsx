@@ -1,10 +1,11 @@
-import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 
 import { barSeconds, beatSeconds, gridSeconds, snapTime } from "../lib/beat";
 import { AUTOMATION_PARAMS, automatedParams, withLane } from "../lib/automation";
 import { sectionColor } from "../lib/markers";
 import { formatGap, gapBefore, gapNeighbours, parseGap, shiftGroup, snapMove, type Span } from "../lib/clipSnap";
 import { formatTime } from "../lib/format";
+import { SHARED_SETTINGS, laneFocus, laneIds, memberAt, moveLane, packLanes } from "../lib/lanes";
 import { usePlayhead, type Playhead } from "../lib/playhead";
 import { useReorder } from "../lib/useReorder";
 import {
@@ -82,6 +83,8 @@ interface Props {
   onViewChange: (view: ViewRange) => void;
   onSeek: (seconds: number) => void;
   onTrackChange: (clipId: number, changes: Partial<Track>) => void;
+  /** The same settings on every copy of a beat that shares a row. */
+  onTracksChange: (clipIds: number[], changes: Partial<Track>) => void;
   onTrackRemove: (clipId: number) => void;
   onTrackRename: (clipId: number, name: string) => void;
   onHoverTimeChange: (seconds: number | null) => void;
@@ -102,7 +105,8 @@ interface Props {
   onTrackGenerateBeat?: (clipId: number) => void;
   /** Opens a stem track to work on the tracks inside it. */
   onTrackOpenStem?: (clipId: number) => void;
-  onTrackReorder: (from: number, slot: number) => void;
+  /** Puts the tracks in this order, by clip id. */
+  onTrackOrder: (clipIds: number[]) => void;
   /** Moves tracks to new offsets as one change. */
   onMoveTracks: (offsets: Map<number, number>) => void;
   /** Beat mode: the beats picked by their bars, which move together. */
@@ -144,6 +148,7 @@ export function Timeline({
   onViewChange,
   onSeek,
   onTrackChange,
+  onTracksChange,
   onTrackRemove,
   onTrackRename,
   onHoverTimeChange,
@@ -157,7 +162,7 @@ export function Timeline({
   onTrackDuplicateBeat,
   onTrackGenerateBeat,
   onTrackOpenStem,
-  onTrackReorder,
+  onTrackOrder,
   onMoveTracks,
   pickedBeats,
   onPickBeat,
@@ -177,21 +182,32 @@ export function Timeline({
   const headerHeight = RULER_HEIGHT + LOOP_ROW_HEIGHT + (showMarkers ? MARKER_ROW_HEIGHT : 0);
   const rootRef = useRef<HTMLDivElement>(null);
   const tracksRef = useRef<HTMLDivElement>(null);
-  const reorder = useReorder(tracksRef, tracks.length, onTrackReorder);
   const rulerRef = useRef<HTMLCanvasElement>(null);
   const gridRef = useRef<HTMLCanvasElement>(null);
   const [rootWidth, setRootWidth] = useState(0);
   const [rootHeight, setRootHeight] = useState(0);
   const [hoverX, setHoverX] = useState<number | null>(null);
   const [moving, setMoving] = useState<Moving | null>(null);
+
+  // In beat mode the copies of a pattern share a row. While a beat is being
+  // dragged the rows hold still, so it doesn't jump rows under the pointer.
+  const dragging = moving !== null;
+  const layoutRef = useRef<number[][] | null>(null);
+  const lanes = useMemo(
+    () => packLanes(tracks, beat !== undefined, dragging ? layoutRef.current : null),
+    [tracks, beat, dragging],
+  );
+  layoutRef.current = laneIds(lanes, tracks);
+  const reorder = useReorder(tracksRef, lanes.length, (from, slot) => onTrackOrder(moveLane(lanes, tracks, from, slot)));
   // Tracks showing an automation lane, and which setting it shows.
   const [automation, setAutomation] = useState<Record<number, AutomationParam>>({});
-  const toggleAutomation = (track: Track) =>
+  // Keyed by the first track on the row, which stays put as copies move.
+  const toggleAutomation = (track: Track, key: number) =>
     setAutomation((open) => {
       const next = { ...open };
-      if (next[track.clip.id]) delete next[track.clip.id];
+      if (next[key]) delete next[key];
       // Open on a setting it already automates, else the low-pass, for builds.
-      else next[track.clip.id] = automatedParams(track.fx)[0] ?? "lowpass";
+      else next[key] = automatedParams(track.fx)[0] ?? "lowpass";
       return next;
     });
 
@@ -392,9 +408,16 @@ export function Timeline({
     }
 
     // Which track was hit? The ruler and the empty space below the tracks have none.
-    const row = (event.target as HTMLElement).closest<HTMLElement>("[data-clip-id]");
-    const clipId = row ? Number(row.dataset.clipId) : null;
-    const track = clipId === null ? null : tracks.find((t) => t.clip.id === clipId) ?? null;
+    // A beat's bar names its copy; elsewhere on a shared row, the copy under the pointer.
+    const target = event.target as HTMLElement;
+    const grip = target.closest<HTMLElement>(".track__grip[data-clip-id]");
+    const row = target.closest<HTMLElement>("[data-lane]");
+    const lane = row ? lanes[Number(row.dataset.lane)] : undefined;
+    const track = grip
+      ? tracks.find((t) => t.clip.id === Number(grip.dataset.clipId)) ?? null
+      : lane
+        ? tracks[memberAt(lane, tracks, timeAtClientX(event.clientX))] ?? null
+        : null;
     if (track) onActiveTrackChange(track.clip.id);
 
     // ⌘/Ctrl-drag, or in beat mode a drag on the track's bar, slides the track
@@ -581,13 +604,32 @@ export function Timeline({
       </div>
 
       <div className="timeline__tracks" ref={tracksRef}>
-        {tracks.map((track, index) => {
+        {lanes.map((lane, index) => {
           const colors = trackColors(index);
-          const laneParam = automation[track.clip.id];
+          // The header speaks for one copy on the row (its name, start and delete);
+          // its mixer and effects settings go to every copy.
+          const track = tracks[laneFocus(lane, tracks, activeClipId)];
+          const members = lane.members.map((member) => tracks[member]);
+          const ids = members.map((member) => member.clip.id);
+          const lead = members[0].clip.id;
+          const laneParam = automation[lead];
+          const changeRow = (changes: Partial<Track>) => {
+            const shared: Partial<Track> = {};
+            const own: Partial<Track> = {};
+            for (const [key, value] of Object.entries(changes)) {
+              const target = (SHARED_SETTINGS as readonly string[]).includes(key) ? shared : own;
+              (target as Record<string, unknown>)[key] = value;
+            }
+            if (Object.keys(shared).length > 0) onTracksChange(ids, shared);
+            if (Object.keys(own).length > 0) onTrackChange(track.clip.id, own);
+          };
+          const selected = selection ? members.find((member) => member.clip.id === selection.clipId) : undefined;
+          const dropOn =
+            tuneDrop && tuneDrop.kind !== "new" ? members.find((member) => member.clip.id === tuneDrop.clipId) : undefined;
           return (
             <div
-              key={track.clip.id}
-              className={`track${track.clip.id === activeClipId ? " track--active" : ""}${reorder.itemClass(
+              key={lead}
+              className={`track${ids.includes(activeClipId ?? NaN) ? " track--active" : ""}${reorder.itemClass(
                 index,
               )}`}
               style={
@@ -596,6 +638,7 @@ export function Timeline({
                   : { height: TRACK_HEIGHT }
               }
               data-clip-id={track.clip.id}
+              data-lane={index}
             >
               <TrackHeader
                 track={track}
@@ -603,7 +646,8 @@ export function Timeline({
                 index={index}
                 collapsed={collapsed}
                 dragHandle={reorder.handleProps(index)}
-                onChange={(changes) => onTrackChange(track.clip.id, changes)}
+                onChange={changeRow}
+                copies={members.length}
                 onRemove={() => onTrackRemove(track.clip.id)}
                 onRename={(name) => onTrackRename(track.clip.id, name)}
                 bpm={beat?.bpm}
@@ -627,55 +671,67 @@ export function Timeline({
                     ? () => onTrackOpenStem(track.clip.id)
                     : undefined
                 }
-                onToggleAutomation={() => toggleAutomation(track)}
+                onToggleAutomation={() => toggleAutomation(track, lead)}
                 automationOpen={laneParam !== undefined}
                 automated={automatedParams(track.fx).length > 0}
               />
               <div className="track__lane">
-                <TrackWaveform
-                  clip={track.clip}
-                  offset={track.offset}
-                  view={view}
-                  width={laneWidth}
-                  height={TRACK_HEIGHT - 2}
-                  colors={colors}
-                  dimmed={!track.inMaster || track.muted || (anySoloed && !track.soloed)}
-                />
-                {beat && (
-                  <TrackGrip
-                    track={track}
+                {members.map((member) => (
+                  <TrackWaveform
+                    key={member.clip.id}
+                    clip={member.clip}
+                    offset={member.offset}
                     view={view}
-                    laneWidth={laneWidth}
-                    color={colors.peak}
-                    moving={moving?.clipId === track.clip.id ? moving : null}
-                    picked={pickedBeats.includes(track.clip.id)}
-                    bpm={beat.bpm}
+                    width={laneWidth}
+                    height={TRACK_HEIGHT - 2}
+                    colors={colors}
+                    dimmed={!member.inMaster || member.muted || (anySoloed && !member.soloed)}
                   />
-                )}
-                {beat && track.patternId && moving?.clipId !== track.clip.id && (
-                  <GapLabel
-                    track={track}
-                    tracks={tracks}
-                    view={view}
-                    laneWidth={laneWidth}
-                    bpm={beat.bpm}
-                    onMoveTracks={onMoveTracks}
-                  />
-                )}
-                {selection?.clipId === track.clip.id && (
+                ))}
+                {beat &&
+                  members.map((member) => (
+                    <TrackGrip
+                      key={member.clip.id}
+                      track={member}
+                      view={view}
+                      laneWidth={laneWidth}
+                      color={colors.peak}
+                      moving={moving?.clipId === member.clip.id ? moving : null}
+                      picked={pickedBeats.includes(member.clip.id)}
+                      focused={members.length > 1 && member === track}
+                      bpm={beat.bpm}
+                    />
+                  ))}
+                {beat &&
+                  members.map(
+                    (member) =>
+                      member.patternId &&
+                      moving?.clipId !== member.clip.id && (
+                        <GapLabel
+                          key={member.clip.id}
+                          track={member}
+                          tracks={tracks}
+                          view={view}
+                          laneWidth={laneWidth}
+                          bpm={beat.bpm}
+                          onMoveTracks={onMoveTracks}
+                        />
+                      ),
+                  )}
+                {selection && selected && (
                   <div
                     className="track__selection"
                     style={{
-                      left: timeToX(track.offset + selection.start, view, laneWidth),
+                      left: timeToX(selected.offset + selection.start, view, laneWidth),
                       width: Math.max(
                         1,
-                        timeToX(track.offset + selection.end, view, laneWidth) -
-                          timeToX(track.offset + selection.start, view, laneWidth),
+                        timeToX(selected.offset + selection.end, view, laneWidth) -
+                          timeToX(selected.offset + selection.start, view, laneWidth),
                       ),
                     }}
                   />
                 )}
-                {tuneDrop && tuneDrop.kind !== "new" && tuneDrop.clipId === track.clip.id && (
+                {tuneDrop && dropOn && (
                   <div
                     className="track__drop"
                     style={{
@@ -684,8 +740,7 @@ export function Timeline({
                       left: Math.min(
                         Math.max(
                           timeToX(
-                            track.offset +
-                              (tuneDrop.kind === "after" ? track.clip.durationSecs : 0),
+                            dropOn.offset + (tuneDrop.kind === "after" ? dropOn.clip.durationSecs : 0),
                             view,
                             laneWidth,
                           ),
@@ -705,7 +760,7 @@ export function Timeline({
                         <select
                           value={laneParam}
                           onChange={(event) =>
-                            setAutomation((open) => ({ ...open, [track.clip.id]: event.target.value as AutomationParam }))
+                            setAutomation((open) => ({ ...open, [lead]: event.target.value as AutomationParam }))
                           }
                           aria-label={`Setting to automate on ${track.clip.name}`}
                           title={AUTOMATION_PARAMS.find((p) => p.param === laneParam)?.hint}
@@ -721,7 +776,7 @@ export function Timeline({
                           type="button"
                           className="btn btn--small"
                           disabled={!automatedParams(track.fx).includes(laneParam)}
-                          onClick={() => onTrackChange(track.clip.id, { fx: withLane(track.fx, laneParam, []) })}
+                          onClick={() => onTracksChange(ids, { fx: withLane(track.fx, laneParam, []) })}
                           title="Remove every point on this lane"
                         >
                           Clear
@@ -738,7 +793,7 @@ export function Timeline({
                     height={LANE_HEIGHT - 1}
                     color={colors.peak}
                     beat={beat}
-                    onChange={(fx) => onTrackChange(track.clip.id, { fx })}
+                    onChange={(fx) => onTracksChange(ids, { fx })}
                   />
                 </>
               )}
@@ -813,6 +868,7 @@ function TrackGrip({
   color,
   moving,
   picked,
+  focused,
   bpm,
 }: {
   track: Track;
@@ -821,6 +877,8 @@ function TrackGrip({
   color: string;
   moving: Moving | null;
   picked: boolean;
+  /** On a shared row, the copy the row's header is showing. */
+  focused: boolean;
   bpm: number;
 }) {
   const start = timeToX(track.offset, view, laneWidth);
@@ -832,8 +890,11 @@ function TrackGrip({
   return (
     <>
       <div
-        className={`track__grip${moving ? " track__grip--moving" : ""}${picked ? " track__grip--picked" : ""}`}
+        className={`track__grip${moving ? " track__grip--moving" : ""}${picked ? " track__grip--picked" : ""}${
+          focused ? " track__grip--focused" : ""
+        }`}
         style={{ left, width: right - left, height: GRIP_HEIGHT, borderColor: color }}
+        data-clip-id={track.clip.id}
         title="Drag to move this beat; it snaps to the grid and to other beats (Shift-drag places it freely). Click to pick it, Shift-click to pick several, then drag or use ←/→ to move them together"
       >
         <span className="track__grip-name">{track.clip.name}</span>
