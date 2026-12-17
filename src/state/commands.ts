@@ -1,5 +1,5 @@
 import { recoveryPromptOpen, show, toggle, useDialogs } from "./dialogs";
-import { applyEdit, canPaste, copy, paste, redo, selectAll, setSelection, undo, useEditing } from "./editing";
+import { applyEdit, canPaste, clearPickedBeats, copy, paste, redo, selectAll, setSelection, undo, useEditing } from "./editing";
 import { redoLabelNow as redoLabel, undoLabelNow as undoLabel } from "./history";
 import { stopPlayback, togglePlay } from "./playback";
 import { closeEverything, openProjectDialog, quickSave, saveAs } from "./project";
@@ -75,7 +75,12 @@ export const COMMANDS = {
   crop: { run: when(hasSelection, () => applyEdit("crop")), enabled: hasSelection },
   repeat: { run: when(hasSelection, () => show("repeat")), enabled: hasSelection },
   adjust: { run: when(hasSelection, () => show("adjustWave")), enabled: hasSelection },
-  "clear-selection": { run: () => setSelection(null) },
+  "clear-selection": {
+    run: () => {
+      setSelection(null);
+      clearPickedBeats();
+    },
+  },
 
   // View
   "zoom-in": { run: () => zoomBy(0.5), enabled: hasDuration },

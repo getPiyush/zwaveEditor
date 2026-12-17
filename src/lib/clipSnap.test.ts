@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 
-import { formatGap, gapBefore, snapMove } from "./clipSnap";
+import { formatGap, gapBefore, parseGap, shiftGroup, snapMove } from "./clipSnap";
 
 const settings = { bpm: 120, snap: "beat" as const, masterGain: 1, limiter: true };
 
@@ -38,5 +38,32 @@ describe("the gap before a beat", () => {
     expect(formatGap(2, 120)).toBe("1 bar");
     expect(formatGap(4.5, 120)).toBe("2 bars 1 beat");
     expect(formatGap(0.75, 120)).toBe("1.5 beats");
+  });
+});
+
+describe("typing a gap", () => {
+  it("reads bars, beats and bare numbers of beats", () => {
+    expect(parseGap("2 bars", 120)).toBe(4);
+    expect(parseGap("1 bar 2 beats", 120)).toBe(3);
+    expect(parseGap("1 bar and 1 beat", 120)).toBe(2.5);
+    expect(parseGap("3", 120)).toBe(1.5);
+    expect(parseGap("1.5b", 120)).toBe(0.75);
+    expect(parseGap("no gap", 120)).toBe(0);
+  });
+
+  it("refuses what it can't read", () => {
+    expect(parseGap("", 120)).toBeNull();
+    expect(parseGap("soon", 120)).toBeNull();
+    expect(parseGap("2 bars later", 120)).toBeNull();
+  });
+});
+
+describe("moving a group of beats", () => {
+  it("moves every beat by the same amount", () => {
+    expect([...shiftGroup(new Map([[1, 2], [2, 6]]), 1)]).toEqual([[1, 3], [2, 7]]);
+  });
+
+  it("stops the whole group when its first beat reaches the start", () => {
+    expect([...shiftGroup(new Map([[1, 2], [2, 6]]), -5)]).toEqual([[1, 0], [2, 4]]);
   });
 });

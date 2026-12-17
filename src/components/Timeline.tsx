@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 
 import { barSeconds, beatSeconds, gridSeconds, snapTime } from "../lib/beat";
-import { formatGap, gapBefore, snapMove, type Span } from "../lib/clipSnap";
+import { formatGap, gapBefore, gapNeighbours, parseGap, shiftGroup, snapMove, type Span } from "../lib/clipSnap";
 import { formatTime } from "../lib/format";
 import { usePlayhead, type Playhead } from "../lib/playhead";
 import { useReorder } from "../lib/useReorder";
@@ -92,6 +92,12 @@ interface Props {
   /** Opens a stem track to work on the tracks inside it. */
   onTrackOpenStem?: (clipId: number) => void;
   onTrackReorder: (from: number, slot: number) => void;
+  /** Moves tracks to new offsets as one change. */
+  onMoveTracks: (offsets: Map<number, number>) => void;
+  /** Beat mode: the beats picked by their bars, which move together. */
+  pickedBeats: number[];
+  onPickBeat: (clipId: number, add: boolean) => void;
+  onClearPicked: () => void;
 }
 
 /** Below this many pixels a drag is treated as a click, not a selection. */
@@ -130,6 +136,10 @@ export function Timeline({
   onTrackGenerateBeat,
   onTrackOpenStem,
   onTrackReorder,
+  onMoveTracks,
+  pickedBeats,
+  onPickBeat,
+  onClearPicked,
 }: Props) {
   const rootRef = useRef<HTMLDivElement>(null);
   const tracksRef = useRef<HTMLDivElement>(null);
@@ -351,21 +361,36 @@ export function Timeline({
       const startX = event.clientX;
       // Measured once: the view may refit as the session grows mid-drag.
       const perPixel = secondsPerPixel(viewRef.current, laneWidthRef.current);
+      // Dragging a picked beat moves every picked beat with it.
+      const group = pickedBeats.includes(track.clip.id)
+        ? tracks.filter((t) => pickedBeats.includes(t.clip.id))
+        : [track];
+      const groupIds = new Set(group.map((t) => t.clip.id));
+      const starts = new Map(group.map((t) => [t.clip.id, t.offset]));
       const others: Span[] = tracks
-        .filter((t) => t.clip.id !== track.clip.id)
+        .filter((t) => !groupIds.has(t.clip.id))
         .map((t) => ({ start: t.offset, end: t.offset + t.clip.durationSecs }));
+      const neighbours = gapNeighbours(track, tracks, groupIds);
+      let dragged = false;
       const onMove = (move: PointerEvent) => {
+        if (!dragged && Math.abs(move.clientX - startX) < DRAG_THRESHOLD) return;
+        dragged = true;
         const raw = track.offset + (move.clientX - startX) * perPixel;
         if (!beat) {
-          onTrackChange(track.clip.id, { offset: Math.max(0, raw) });
+          onMoveTracks(shiftGroup(starts, raw - track.offset));
           return;
         }
+        // The beat under the pointer leads; the rest keep their distance from it.
         const placed = snapMove(raw, track.clip.durationSecs, others, beat, MAGNET_PX * perPixel, move.shiftKey);
-        onTrackChange(track.clip.id, { offset: placed.offset });
-        setMoving({ clipId: track.clip.id, gap: gapBefore(placed.offset, others), snappedTo: placed.snappedTo });
+        const moved = shiftGroup(starts, placed.offset - track.offset);
+        onMoveTracks(moved);
+        const lead = moved.get(track.clip.id)!;
+        setMoving({ clipId: track.clip.id, gap: gapBefore(lead, neighbours), snappedTo: placed.snappedTo });
       };
-      const onUp = () => {
+      const onUp = (up: PointerEvent) => {
         setMoving(null);
+        // A click on a beat's bar picks it; Shift-click adds it to the picked ones.
+        if (!dragged && onGrip) onPickBeat(track.clip.id, up.shiftKey);
         element.removeEventListener("pointermove", onMove);
         element.removeEventListener("pointerup", onUp);
       };
@@ -373,6 +398,9 @@ export function Timeline({
       element.addEventListener("pointerup", onUp);
       return;
     }
+
+    // Anywhere else on the timeline lets go of the picked beats.
+    onClearPicked();
 
     const startX = event.clientX;
     const startTime = timeAtClientX(event.clientX);
@@ -512,7 +540,18 @@ export function Timeline({
                     laneWidth={laneWidth}
                     color={colors.peak}
                     moving={moving?.clipId === track.clip.id ? moving : null}
+                    picked={pickedBeats.includes(track.clip.id)}
                     bpm={beat.bpm}
+                  />
+                )}
+                {beat && track.patternId && moving?.clipId !== track.clip.id && (
+                  <GapLabel
+                    track={track}
+                    tracks={tracks}
+                    view={view}
+                    laneWidth={laneWidth}
+                    bpm={beat.bpm}
+                    onMoveTracks={onMoveTracks}
                   />
                 )}
                 {selection?.clipId === track.clip.id && (
@@ -593,6 +632,7 @@ function TrackGrip({
   laneWidth,
   color,
   moving,
+  picked,
   bpm,
 }: {
   track: Track;
@@ -600,6 +640,7 @@ function TrackGrip({
   laneWidth: number;
   color: string;
   moving: Moving | null;
+  picked: boolean;
   bpm: number;
 }) {
   const start = timeToX(track.offset, view, laneWidth);
@@ -611,9 +652,9 @@ function TrackGrip({
   return (
     <>
       <div
-        className={`track__grip${moving ? " track__grip--moving" : ""}`}
+        className={`track__grip${moving ? " track__grip--moving" : ""}${picked ? " track__grip--picked" : ""}`}
         style={{ left, width: right - left, height: GRIP_HEIGHT, borderColor: color }}
-        title="Drag to move this beat. It snaps to the grid and to other beats; hold Shift to place it freely"
+        title="Drag to move this beat; it snaps to the grid and to other beats (Shift-drag places it freely). Click to pick it, Shift-click to pick several, then drag or use ←/→ to move them together"
       >
         <span className="track__grip-name">{track.clip.name}</span>
       </div>
@@ -624,6 +665,96 @@ function TrackGrip({
         </div>
       )}
     </>
+  );
+}
+
+/**
+ * Beat mode: the gap between a beat and the copy of its pattern before it,
+ * drawn across the empty stretch ahead of it. Click it to type an exact gap;
+ * this beat and the copies after it move to make it so.
+ */
+function GapLabel({
+  track,
+  tracks,
+  view,
+  laneWidth,
+  bpm,
+  onMoveTracks,
+}: {
+  track: Track;
+  tracks: Track[];
+  view: ViewRange;
+  laneWidth: number;
+  bpm: number;
+  onMoveTracks: (offsets: Map<number, number>) => void;
+}) {
+  const [draft, setDraft] = useState<string | null>(null);
+  const [invalid, setInvalid] = useState(false);
+  const gap = gapBefore(track.offset, gapNeighbours(track, tracks));
+  if (gap === null || (gap < 1e-6 && draft === null)) return null;
+
+  const from = timeToX(track.offset - gap, view, laneWidth);
+  const to = timeToX(track.offset, view, laneWidth);
+  const left = Math.max(from, 0);
+  const right = Math.min(to, laneWidth);
+  if (right <= left && draft === null) return null;
+
+  const commitGap = () => {
+    if (draft === null) return;
+    const wanted = parseGap(draft, bpm);
+    if (wanted === null) {
+      setInvalid(true);
+      return;
+    }
+    const delta = wanted - gap;
+    // This beat and every later copy of its pattern move together, keeping their own gaps.
+    const later = tracks.filter((t) => t.patternId === track.patternId && t.offset >= track.offset - 1e-6);
+    if (Math.abs(delta) > 1e-6) onMoveTracks(shiftGroup(new Map(later.map((t) => [t.clip.id, t.offset])), delta));
+    setDraft(null);
+    setInvalid(false);
+  };
+
+  return (
+    <div
+      className="track__gap-span"
+      style={{ left, width: Math.max(right - left, 0), top: 0, height: GRIP_HEIGHT }}
+      onPointerDown={(event) => event.stopPropagation()}
+    >
+      {draft === null ? (
+        <button
+          type="button"
+          className="track__gap-label"
+          onClick={() => setDraft(formatGap(gap, bpm))}
+          title="Gap since the last copy of this beat. Click to type an exact one, such as 2 bars or 3 beats"
+        >
+          ↔ {formatGap(gap, bpm)}
+        </button>
+      ) : (
+        <input
+          className={`track__gap-input${invalid ? " track__gap-input--invalid" : ""}`}
+          value={draft}
+          autoFocus
+          onFocus={(event) => event.currentTarget.select()}
+          onChange={(event) => {
+            setDraft(event.target.value);
+            setInvalid(false);
+          }}
+          onBlur={() => {
+            setDraft(null);
+            setInvalid(false);
+          }}
+          onKeyDown={(event) => {
+            if (event.key === "Enter") commitGap();
+            if (event.key === "Escape") {
+              setDraft(null);
+              setInvalid(false);
+            }
+          }}
+          aria-label="Gap before this beat, such as 2 bars or 3 beats"
+          title="Such as 2 bars, 1 bar 2 beats, or 3 (beats). Enter to set, Esc to cancel"
+        />
+      )}
+    </div>
   );
 }
 

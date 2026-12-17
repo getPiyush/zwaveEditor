@@ -1,10 +1,19 @@
 import { openBeatGenerator, openNewPattern, openPatternFor, useBeatSettings } from "../../state/beat";
 import { show } from "../../state/dialogs";
-import { deleteTrack, resetArrowSelect, setActiveClipId, setSelection, useEditing } from "../../state/editing";
+import {
+  clearPickedBeats,
+  deleteTrack,
+  pickBeat,
+  resetArrowSelect,
+  setActiveClipId,
+  setSelection,
+  useEditing,
+} from "../../state/editing";
 import {
   browseForFiles,
   changeTrack,
   duplicateBeat,
+  moveTracks,
   openStem,
   renameTrack,
   reorderTracks,
@@ -19,6 +28,7 @@ import { Timeline } from "../Timeline";
 
 // Stable handlers, so the timeline's props only change when its data does.
 const openStemTrack = (clipId: number) => void openStem(clipId);
+const NO_PICKS: number[] = [];
 const duplicateBeatTrack = (clipId: number) => void duplicateBeat(clipId);
 const browse = () => void browseForFiles();
 const record = () => show("recording");
@@ -41,6 +51,7 @@ export function SessionMain() {
   const tuneDrop = useView((s) => s.tuneDrop);
   const selection = useEditing((s) => s.selection);
   const activeClipId = useEditing((s) => s.activeClipId);
+  const pickedBeats = useEditing((s) => s.pickedBeats);
   const transport = useTransport((s) => s.state);
 
   if (tracks.length === 0) {
@@ -82,6 +93,10 @@ export function SessionMain() {
           onTrackGenerateBeat={beat ? openBeatGenerator : undefined}
           onTrackOpenStem={mixingStem ? undefined : openStemTrack}
           onTrackReorder={reorderTracks}
+          onMoveTracks={moveTracks}
+          pickedBeats={beat ? pickedBeats : NO_PICKS}
+          onPickBeat={pickBeat}
+          onClearPicked={clearPickedBeats}
         />
       </div>
 

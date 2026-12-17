@@ -74,3 +74,48 @@ export function formatGap(seconds: number, bpm: number): string {
   if (rest > 0) parts.push(`${rest} beat${rest === 1 ? "" : "s"}`);
   return parts.join(" ");
 }
+
+/**
+ * Reads a typed gap: "2 bars", "1 bar 2 beats", "3 beats", "1.5b", or a bare
+ * number of beats. Returns seconds, or null if it can't be read.
+ */
+export function parseGap(text: string, bpm: number): number | null {
+  const cleaned = text.trim().toLowerCase();
+  if (cleaned === "" || cleaned === "no gap" || cleaned === "none") return cleaned === "" ? null : 0;
+  if (/^\d+(\.\d+)?$/.test(cleaned)) return Number(cleaned) * beatSeconds(bpm);
+  const pattern = /(\d+(?:\.\d+)?)\s*(bars?|beats?|b)\b/g;
+  let beats = 0;
+  let matched = "";
+  for (const match of cleaned.matchAll(pattern)) {
+    const value = Number(match[1]);
+    beats += match[2].startsWith("bar") ? value * BEATS_PER_BAR : value;
+    matched += match[0];
+  }
+  // Anything left over that is not a separator means it was not a gap.
+  if (matched === "" || cleaned.replace(pattern, "").replace(/\band\b|[\s,+]/g, "") !== "") return null;
+  return beats * beatSeconds(bpm);
+}
+
+/**
+ * The tracks a beat's gap is measured from: the other copies of its pattern,
+ * or every other track for one that has none.
+ */
+export function gapNeighbours<T extends { clip: { id: number; durationSecs: number }; offset: number; patternId?: string }>(
+  track: T,
+  tracks: T[],
+  exclude: ReadonlySet<number> = new Set(),
+): Span[] {
+  const others = tracks.filter((t) => t.clip.id !== track.clip.id && !exclude.has(t.clip.id));
+  const siblings = track.patternId ? others.filter((t) => t.patternId === track.patternId) : others;
+  return siblings.map((t) => ({ start: t.offset, end: t.offset + t.clip.durationSecs }));
+}
+
+/**
+ * Shifts by `delta` every offset in `offsets`, held so none goes before zero:
+ * the whole group stops together at the start of the session.
+ */
+export function shiftGroup(offsets: Map<number, number>, delta: number): Map<number, number> {
+  const earliest = Math.min(...offsets.values());
+  const held = Math.max(delta, -earliest);
+  return new Map([...offsets].map(([id, offset]) => [id, offset + held]));
+}

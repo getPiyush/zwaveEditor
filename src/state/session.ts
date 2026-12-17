@@ -386,6 +386,23 @@ export function changeTrack(clipId: number, changes: Partial<Track>) {
 }
 
 /**
+ * Moves several tracks at once, as one undo step: a run of moves of the same
+ * tracks (a drag) merges into one.
+ */
+export function moveTracks(offsets: Map<number, number>) {
+  if (offsets.size === 0) return;
+  const ids = [...offsets.keys()].sort((x, y) => x - y).join(",");
+  commitTracks(
+    offsets.size === 1 ? "Move track" : "Move beats",
+    (current) =>
+      current.map((track) =>
+        offsets.has(track.clip.id) ? { ...track, offset: Math.max(0, offsets.get(track.clip.id)!) } : track,
+      ),
+    `move:${ids}`,
+  );
+}
+
+/**
  * Deletes a track, and with a stem track, the stem and every stem inside it.
  * Its clips close once undo no longer needs them.
  */

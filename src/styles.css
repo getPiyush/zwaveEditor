@@ -2973,3 +2973,55 @@ button:disabled {
   pointer-events: none;
   z-index: 2;
 }
+
+.track__grip--picked {
+  background: rgba(61, 139, 253, 0.35);
+  box-shadow: inset 0 0 0 1px var(--accent);
+}
+
+.track__grip--picked:hover {
+  background: rgba(61, 139, 253, 0.45);
+}
+
+/* Beat mode: the gap before a beat, across the empty stretch ahead of it. */
+.track__gap-span {
+  position: absolute;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  border-bottom: 1px dashed rgba(255, 255, 255, 0.25);
+  box-sizing: border-box;
+  z-index: 1;
+}
+
+.track__gap-label {
+  padding: 0 6px;
+  border: none;
+  border-radius: 3px;
+  background: rgba(13, 19, 29, 0.9);
+  color: rgba(255, 255, 255, 0.7);
+  font-size: 10px;
+  line-height: 14px;
+  white-space: nowrap;
+  cursor: text;
+}
+
+.track__gap-label:hover {
+  color: #fff;
+  background: rgba(61, 139, 253, 0.4);
+}
+
+.track__gap-input {
+  width: 110px;
+  padding: 0 4px;
+  font-size: 11px;
+  line-height: 14px;
+  border: 1px solid var(--accent);
+  border-radius: 3px;
+  background: #0b0f16;
+  color: #fff;
+}
+
+.track__gap-input--invalid {
+  border-color: #ff6b6b;
+}
