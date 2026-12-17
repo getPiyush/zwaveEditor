@@ -34,6 +34,10 @@ import type { SynthPatch } from "./bindings/SynthPatch";
 import type { SynthVoice } from "./bindings/SynthVoice";
 import type { SynthWave } from "./bindings/SynthWave";
 import type { TrackFx } from "./bindings/TrackFx";
+import type { EqSettings } from "./bindings/EqSettings";
+import type { DriveSettings } from "./bindings/DriveSettings";
+import type { DriveMode } from "./bindings/DriveMode";
+import type { CompSettings } from "./bindings/CompSettings";
 import type { TransportState } from "./bindings/TransportState";
 import type { TuneInfo } from "./bindings/TuneInfo";
 import type { VocalAnalysis } from "./bindings/VocalAnalysis";
@@ -74,6 +78,10 @@ export type {
   SynthVoice,
   SynthWave,
   TrackFx,
+  EqSettings,
+  DriveSettings,
+  DriveMode,
+  CompSettings,
   TransportState,
   TuneInfo,
   VocalAnalysis,

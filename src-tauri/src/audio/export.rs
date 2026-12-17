@@ -208,6 +208,9 @@ mod tests {
             duck: 0.0,
             duck_release: 0.5,
             bpm: 0.0,
+            eq: Default::default(),
+            drive: Default::default(),
+            comp: Default::default(),
             lanes: Vec::new(),
         };
         let click = Arc::new(DecodedAudio {

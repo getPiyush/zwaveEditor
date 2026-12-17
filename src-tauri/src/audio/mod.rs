@@ -13,6 +13,7 @@ pub mod peaks;
 pub mod progress;
 pub mod recording;
 pub mod synth;
+pub mod tone;
 pub mod transition;
 pub mod voice;
 

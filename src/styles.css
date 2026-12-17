@@ -3384,3 +3384,91 @@ button:disabled {
 .chords__add {
   margin-left: auto;
 }
+
+/* ---------- FX panel tabs and curves ---------- */
+
+.fx__tabs {
+  display: flex;
+  gap: 2px;
+  padding: 2px;
+  border-radius: 6px;
+  background: rgba(255, 255, 255, 0.04);
+}
+
+.fx__tab {
+  flex: 1;
+  position: relative;
+  padding: 4px 0;
+  border: 0;
+  border-radius: 4px;
+  background: transparent;
+  color: var(--text-dim);
+  font: inherit;
+  font-size: 11.5px;
+  cursor: pointer;
+}
+
+.fx__tab:hover:not(.fx__tab--on) {
+  color: var(--text);
+}
+
+.fx__tab.fx__tab--on,
+.fx__tab.fx__tab--on:hover {
+  background: var(--accent);
+  border-color: var(--accent);
+  color: #fff;
+}
+
+.fx__dot {
+  position: absolute;
+  top: 3px;
+  right: 5px;
+  width: 5px;
+  height: 5px;
+  border-radius: 50%;
+  background: #4cd97b;
+}
+
+.fx__curve {
+  display: block;
+  border-radius: 4px;
+  background: rgba(0, 0, 0, 0.25);
+  align-self: center;
+}
+
+.fx__curve--square {
+  align-self: auto;
+  flex: none;
+}
+
+.fx__curve-grid {
+  stroke: rgba(255, 255, 255, 0.1);
+  stroke-width: 1;
+}
+
+.fx__curve-grid--threshold {
+  stroke: rgba(255, 200, 80, 0.45);
+  stroke-dasharray: 2 2;
+}
+
+.fx__curve-line {
+  fill: none;
+  stroke: var(--accent);
+  stroke-width: 2;
+  stroke-linejoin: round;
+}
+
+.fx__comp {
+  display: flex;
+  gap: 10px;
+  align-items: center;
+}
+
+.fx__off {
+  align-self: flex-start;
+  margin-left: 70px;
+}
+
+.fx__hint--lead {
+  margin-bottom: 2px;
+}

@@ -10,11 +10,16 @@
 //! the cutoffs of a low-pass and a high-pass filter, so a track can fade, or
 //! open up through a build and drop into full brightness.
 //!
+//! Ahead of all that sit the inserts (see `tone`): an EQ, distortion and a
+//! compressor, which shape the track itself.
+//!
 //! The reverb is a Freeverb-style network (eight damped combs into four
 //! allpasses per side). The delay is a stereo echo whose repeats darken a
 //! little each time round, as tape and analogue delays do.
 
 use serde::{Deserialize, Serialize};
+
+use super::tone::{Comp, Drive, Equalizer, ToneState};
 
 /// The longest delay time offered, in seconds.
 pub const MAX_DELAY_SECONDS: f32 = 2.0;
@@ -172,6 +177,15 @@ pub struct TrackFx {
     /// the mix. 0 (not known) turns ducking off.
     #[serde(default)]
     pub bpm: f32,
+    /// A three-band EQ.
+    #[serde(default)]
+    pub eq: Equalizer,
+    /// Distortion.
+    #[serde(default)]
+    pub drive: Drive,
+    /// A compressor.
+    #[serde(default)]
+    pub comp: Comp,
     /// Settings that change over the track's length.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     #[cfg_attr(test, ts(optional, as = "Option<Vec<Lane>>"))]
@@ -206,6 +220,9 @@ impl TrackFx {
             duck: finite(self.duck, 0.0, 1.0, 0.0),
             duck_release: finite(self.duck_release, MIN_DUCK_RELEASE, MAX_DUCK_RELEASE, 0.5),
             bpm: finite(self.bpm, 0.0, 400.0, 0.0),
+            eq: self.eq.sanitized(),
+            drive: self.drive.sanitized(),
+            comp: self.comp.sanitized(),
             // One lane per setting, keeping the first, and only those that do something.
             lanes: {
                 let mut seen = Vec::new();
@@ -261,7 +278,16 @@ impl TrackFx {
     /// Whether these settings change the sound at all. When they don't, the
     /// track plays exactly as it would with no effects.
     pub fn is_active(&self) -> bool {
-        self.has_reverb() || self.has_delay() || self.has_duck() || self.dry != 1.0 || !self.lanes.is_empty()
+        self.has_reverb()
+            || self.has_delay()
+            || self.has_duck()
+            || self.dry != 1.0
+            || !self.lanes.is_empty()
+            || self.has_inserts()
+    }
+
+    fn has_inserts(&self) -> bool {
+        self.eq.is_active() || self.drive.is_active() || self.comp.is_active()
     }
 
     fn comb_feedback(&self) -> f32 {
@@ -391,6 +417,8 @@ pub struct FxState {
     lowpass_f: f32,
     highpass_f: f32,
     retune_in: u32,
+    /// The EQ, distortion and compressor.
+    tone: ToneState,
     /// Which `Mixer` epoch these lines belong to; a seek starts a new one.
     pub epoch: u64,
 }
@@ -442,6 +470,7 @@ impl FxState {
             lowpass_f: 0.0,
             highpass_f: 0.0,
             retune_in: 0,
+            tone: ToneState::new(rate),
             epoch: 0,
         }
     }
@@ -458,6 +487,7 @@ impl FxState {
         self.lowpass = [Svf::default(); 2];
         self.highpass = [Svf::default(); 2];
         self.retune_in = 0;
+        self.tone.clear();
     }
 
     /// Runs one stereo frame through the effects: the dry signal at `dry`,
@@ -468,6 +498,11 @@ impl FxState {
         // Automation acts on the track before its effects, as a fader and
         // filter ahead of the sends would.
         let (left, right) = self.automate(fx, left, right, local);
+        let (left, right) = if fx.has_inserts() {
+            self.tone.process(&fx.eq, &fx.drive, &fx.comp, left, right)
+        } else {
+            (left, right)
+        };
 
         let mut wet_left = 0.0;
         let mut wet_right = 0.0;
@@ -555,6 +590,9 @@ mod tests {
             duck: 0.0,
             duck_release: 0.5,
             bpm: 0.0,
+            eq: Default::default(),
+            drive: Default::default(),
+            comp: Default::default(),
             lanes: Vec::new(),
         }
     }
@@ -722,6 +760,28 @@ mod tests {
         let thin = automated(vec![lane(Param::Highpass, &[(0.0, 0.6)])]);
         assert!(passes(&thin, 60.0) < 0.1);
         assert!(passes(&thin, 6_000.0) > 0.8);
+    }
+
+    #[test]
+    fn inserts_shape_the_track_before_the_effects() {
+        use super::super::tone::DriveMode;
+        let crushed = TrackFx {
+            drive: Drive { amount: 1.0, mode: DriveMode::Hard, mix: 1.0 },
+            ..fx(0.0, 0.0, 0.0, 0.0, 1.0)
+        }
+        .sanitized();
+        assert!(crushed.is_active());
+        let mut state = FxState::new(RATE);
+        let (l, _) = state.process(&crushed, 0.9, 0.9, 0.0, 0.0);
+        assert!(l < 0.9 && l > 0.0, "clipped and trimmed: {l}");
+        let flat = TrackFx { eq: Equalizer::default(), ..fx(0.0, 0.0, 0.0, 0.0, 1.0) };
+        assert!(!flat.is_active(), "a flat EQ changes nothing");
+    }
+
+    #[test]
+    fn old_settings_load_with_the_inserts_off() {
+        let old: TrackFx = serde_json::from_str(r#"{"reverb":0.3,"delay":0,"feedback":0.3,"wet":0.3,"dry":1}"#).unwrap();
+        assert_eq!((old.eq, old.drive, old.comp), (Equalizer::default(), Drive::default(), Comp::default()));
     }
 
     #[test]
