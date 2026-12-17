@@ -3746,3 +3746,265 @@ button:disabled {
 .empty__template .empty__pattern-title {
   color: #8fb8ff;
 }
+
+/* Loudness meter in the beat bar, and its panel. */
+.lmeter {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  padding: 3px 8px;
+  border: 1px solid transparent;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--text);
+  font: inherit;
+  cursor: pointer;
+}
+
+.lmeter:hover,
+.lmeter.lmeter--open {
+  border-color: var(--border);
+  background: var(--surface-raised);
+}
+
+.lmeter__track {
+  position: relative;
+  width: 96px;
+  height: 8px;
+  border-radius: 4px;
+  background: #0a0e15;
+  box-shadow: inset 0 0 0 1px var(--border);
+  overflow: hidden;
+}
+
+.lmeter__fill {
+  position: absolute;
+  inset: 0 auto 0 0;
+  background: linear-gradient(90deg, #2c6fd6, var(--accent-soft));
+  transition: width 90ms linear;
+}
+
+.lmeter__fill--near {
+  background: linear-gradient(90deg, #2a9d6a, #5fd39a);
+}
+
+/* The loudest sample just now: a thin line that runs ahead of the fill. */
+.lmeter__level {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  width: 2px;
+  margin-left: -1px;
+  background: rgba(255, 255, 255, 0.55);
+  transition: left 90ms linear;
+}
+
+.lmeter__target {
+  position: absolute;
+  top: -1px;
+  bottom: -1px;
+  width: 2px;
+  margin-left: -1px;
+  background: #f5cd8c;
+}
+
+.lmeter__value {
+  min-width: 38px;
+  text-align: right;
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+}
+
+.lmeter__clip {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: #2a3346;
+}
+
+.lmeter__clip--on {
+  background: var(--danger);
+  box-shadow: 0 0 6px var(--danger);
+}
+
+.lpanel {
+  gap: 10px;
+  font-size: 12px;
+}
+
+.lpanel__head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.lpanel__head select {
+  flex: 1;
+  min-width: 0;
+}
+
+.lpanel__section {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding-top: 8px;
+  border-top: 1px solid var(--border);
+}
+
+.lpanel__title {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  color: var(--text-dim);
+  font-size: 10px;
+  font-weight: 600;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+}
+
+.lpanel__small {
+  padding: 2px 8px;
+  font-size: 11px;
+  text-transform: none;
+  letter-spacing: 0;
+}
+
+.lpanel__bar {
+  display: grid;
+  grid-template-columns: 74px 1fr 40px;
+  align-items: center;
+  gap: 8px;
+  color: var(--text-dim);
+}
+
+.lpanel__bar--strong {
+  color: var(--text);
+  font-weight: 600;
+}
+
+.lpanel__track {
+  width: auto;
+  height: 10px;
+}
+
+.lpanel__bar-value {
+  text-align: right;
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  color: var(--text);
+}
+
+.lpanel__stats {
+  display: grid;
+  grid-template-columns: repeat(4, 1fr);
+  gap: 6px;
+}
+
+.lpanel__stat {
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  font-size: 11.5px;
+}
+
+.lpanel__stat > span {
+  color: var(--text-dim);
+  font-family: system-ui, sans-serif;
+  font-size: 10px;
+}
+
+.lpanel__stat--warn {
+  color: #ff9b9b;
+}
+
+.lpanel__hint,
+.lpanel__error,
+.lpanel__match {
+  margin: 0;
+  color: var(--text-dim);
+  line-height: 1.45;
+}
+
+.lpanel__error {
+  color: var(--danger);
+}
+
+.lpanel__match {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 6px;
+  color: var(--text);
+}
+
+.lpanel__apply {
+  background: var(--accent);
+  border-color: var(--accent);
+  color: #fff;
+}
+
+.lpanel__verdicts {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.lpanel__verdict {
+  padding: 4px 8px;
+  border-left: 3px solid;
+  border-radius: 3px;
+  line-height: 1.4;
+}
+
+.lpanel__verdict--good {
+  border-color: #3fbf86;
+  background: rgba(63, 191, 134, 0.1);
+}
+
+.lpanel__verdict--warn {
+  border-color: #e8a33d;
+  background: rgba(232, 163, 61, 0.1);
+}
+
+.lpanel__verdict--bad {
+  border-color: var(--danger);
+  background: rgba(255, 107, 107, 0.1);
+}
+
+.lpanel__graph {
+  display: block;
+  border-radius: 4px;
+  background: #0a0e15;
+}
+
+.lpanel__grid {
+  stroke: #1a2232;
+  stroke-width: 1;
+}
+
+.lpanel__graph-target {
+  stroke: #f5cd8c;
+  stroke-dasharray: 4 3;
+  stroke-width: 1;
+}
+
+.lpanel__graph-label {
+  fill: #f5cd8c;
+  font-size: 9px;
+}
+
+.lpanel__curve {
+  fill: none;
+  stroke: var(--accent-soft);
+  stroke-width: 1.5;
+  stroke-linejoin: round;
+}
+
+.lpanel__axis {
+  display: flex;
+  justify-content: space-between;
+  color: var(--text-dim);
+  font-size: 10px;
+}

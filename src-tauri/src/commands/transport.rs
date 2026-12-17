@@ -175,6 +175,18 @@ pub fn preview_state(engine: State<AudioEngine>) -> PreviewState {
     }
 }
 
+/// The loudness of what is playing, as last measured by the audio callback.
+#[tauri::command]
+pub fn transport_meter(engine: State<AudioEngine>) -> LoudnessReading {
+    engine.mixer.meter.reading()
+}
+
+/// Starts the integrated loudness, range and peaks over.
+#[tauri::command]
+pub fn transport_reset_meter(engine: State<AudioEngine>) {
+    engine.mixer.meter.reset();
+}
+
 /// Sets the master bus: gain on the summed mix, and whether to limit it.
 #[tauri::command]
 pub fn set_master(master: MasterBus, engine: State<AudioEngine>) {

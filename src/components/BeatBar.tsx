@@ -4,7 +4,13 @@ import { clampBpm, formatBarBeat, MAX_BPM, MIN_BPM, SNAP_OPTIONS } from "../lib/
 import type { Playhead } from "../lib/playhead";
 import type { BeatSettings, SavedPattern, SnapDivision } from "../types";
 import { TRANSITIONS } from "../lib/transition";
+import { dbToGain, gainToDb } from "../lib/loudness";
+import { LoudnessMeter } from "./LoudnessMeter";
 import { PlayheadText } from "./PlayheadText";
+
+/** The master slider's range, in dB; its far left is silence. */
+const MASTER_MIN_DB = -30;
+const MASTER_MAX_DB = 12;
 
 interface Props {
   settings: BeatSettings;
@@ -19,6 +25,8 @@ interface Props {
   onMakeStem?: () => void;
   /** Adds a snare roll, riser, downlifter or impact around the playhead (by its id in `TRANSITIONS`). */
   onAddTransition: (id: string) => void;
+  /** Whether the session has anything for the loudness meter to measure. */
+  canMeasure: boolean;
 }
 
 /** Beat mode's toolbar: tempo, snap, the pattern maker, and the master bus. */
@@ -32,6 +40,7 @@ export function BeatBar({
   onOpenPattern,
   onMakeStem,
   onAddTransition,
+  canMeasure,
 }: Props) {
   // What is typed into the tempo field, until it is committed.
   const [bpmDraft, setBpmDraft] = useState<string | null>(null);
@@ -43,7 +52,7 @@ export function BeatBar({
     setBpmDraft(null);
   };
 
-  const gainDb = settings.masterGain > 0 ? 20 * Math.log10(settings.masterGain) : -Infinity;
+  const gainDb = gainToDb(settings.masterGain);
 
   return (
     <div className="beatbar">
@@ -168,11 +177,14 @@ export function BeatBar({
         <span className="beatbar__label">Master</span>
         <input
           type="range"
-          min={0}
-          max={1.5}
-          step={0.01}
-          value={settings.masterGain}
-          onChange={(event) => onChange({ masterGain: Number(event.target.value) })}
+          min={MASTER_MIN_DB}
+          max={MASTER_MAX_DB}
+          step={0.1}
+          value={Math.max(MASTER_MIN_DB, Math.min(MASTER_MAX_DB, gainDb))}
+          onChange={(event) => {
+            const db = Number(event.target.value);
+            onChange({ masterGain: db <= MASTER_MIN_DB ? 0 : dbToGain(db) });
+          }}
           onDoubleClick={() => onChange({ masterGain: 1 })}
           title="Master volume — double-click for 0 dB"
           aria-label="Master volume"
@@ -192,6 +204,10 @@ export function BeatBar({
         />
         Limiter
       </label>
+
+      <span className="beatbar__divider" aria-hidden="true" />
+
+      <LoudnessMeter settings={settings} canMeasure={canMeasure} onChange={onChange} />
     </div>
   );
 }

@@ -368,7 +368,7 @@ export function loadBeat(): BeatSettings {
       snap: SNAP_OPTIONS.some((o) => o.value === stored.snap)
         ? (stored.snap as SnapDivision)
         : DEFAULT_BEAT.snap,
-      masterGain: Math.min(1.5, Math.max(0, Number(stored.masterGain ?? 1) || 0)),
+      masterGain: Math.min(4, Math.max(0, Number(stored.masterGain ?? 1) || 0)),
       limiter: stored.limiter ?? DEFAULT_BEAT.limiter,
     };
   } catch {

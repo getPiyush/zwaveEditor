@@ -38,6 +38,9 @@ import type { EqSettings } from "./bindings/EqSettings";
 import type { DriveSettings } from "./bindings/DriveSettings";
 import type { DriveMode } from "./bindings/DriveMode";
 import type { CompSettings } from "./bindings/CompSettings";
+import type { GainMatch } from "./bindings/GainMatch";
+import type { LoudnessReading } from "./bindings/LoudnessReading";
+import type { LoudnessReport } from "./bindings/LoudnessReport";
 import type { TransportState } from "./bindings/TransportState";
 import type { TuneInfo } from "./bindings/TuneInfo";
 import type { VocalAnalysis } from "./bindings/VocalAnalysis";
@@ -82,6 +85,9 @@ export type {
   DriveSettings,
   DriveMode,
   CompSettings,
+  GainMatch,
+  LoudnessReading,
+  LoudnessReport,
   TransportState,
   TuneInfo,
   VocalAnalysis,

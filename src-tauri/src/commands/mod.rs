@@ -13,6 +13,7 @@ use tauri::{AppHandle, Emitter, Manager, State};
 use crate::audio::engine::{AudioEngine, Preview, Track};
 use crate::audio::encode::{self, ExportFormat};
 use crate::audio::fx::TrackFx;
+use crate::audio::loudness::{self, LoudnessReading, LoudnessReport};
 use crate::audio::master::MasterBus;
 use crate::audio::pattern::{self, Pattern};
 use crate::audio::recording::{self, Recorder, RecordingSource};

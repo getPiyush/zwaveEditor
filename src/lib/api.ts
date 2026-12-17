@@ -33,6 +33,8 @@ import type {
   ClipInfo,
   ExportFormat,
   InputDeviceInfo,
+  LoudnessReading,
+  LoudnessReport,
   MasterBus,
   Pattern,
   PeakData,
@@ -620,6 +622,34 @@ export function onWindowClose(mayClose: () => boolean): () => void {
 /** Closes the window for good, without asking `onWindowClose` again. */
 export function closeWindow(): Promise<void> {
   return getCurrentWindow().destroy();
+}
+
+/** The loudness of what is playing, as the audio callback last measured it. */
+export function transportMeter(): Promise<LoudnessReading> {
+  return invoke<LoudnessReading>("transport_meter");
+}
+
+/** Starts the live integrated loudness, range and peaks over. */
+export function transportResetMeter(): Promise<void> {
+  return invoke("transport_reset_meter");
+}
+
+/**
+ * Measures the whole master mix as the master export would write it. With a
+ * `target` in LUFS, also finds the master gain that reaches it.
+ */
+export function measureLoudness(
+  tracks: Track[],
+  master: MasterBus,
+  target?: number,
+  job?: number,
+): Promise<LoudnessReport> {
+  return invoke<LoudnessReport>("measure_loudness", {
+    tracks: mixSettings(tracks),
+    master,
+    target: target ?? null,
+    job: job ?? null,
+  });
 }
 
 /** Gain and limiter on the summed mix. Unity gain with no limiter is the original sound. */

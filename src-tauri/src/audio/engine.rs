@@ -9,6 +9,7 @@ use cpal::traits::{DeviceTrait, HostTrait, StreamTrait};
 
 use super::decode::DecodedAudio;
 use super::fx::{FxState, TrackFx};
+use super::loudness::{LiveMeter, MeterShared};
 use super::master::{Limiter, MasterBus};
 
 /// Length of the fade applied when starting and stopping, in seconds.
@@ -100,6 +101,8 @@ pub struct Mixer {
     /// seconds as `f64::to_bits`; an end of zero bits means no loop.
     loop_start_bits: AtomicU64,
     loop_end_bits: AtomicU64,
+    /// Loudness of what is heard, measured in the callback.
+    pub meter: MeterShared,
 }
 
 impl Mixer {
@@ -219,6 +222,8 @@ impl Mixer {
         // Jumping elsewhere lets playback run on rather than stop at a selection's end.
         self.stop_bits.store(0, Ordering::Relaxed);
         self.fx_epoch.fetch_add(1, Ordering::Relaxed);
+        // Measuring from somewhere new starts the integrated reading over.
+        self.meter.reset();
     }
 
     /// Tells the mixer the output device's rate, so effects are sized for it.
@@ -351,7 +356,7 @@ impl Mixer {
     /// buffer finishes in the next.
     pub fn fill(&self, data: &mut [f32], out_channels: usize, rate: f64, ramp: &mut f32) {
         let mut limiter = Limiter::new(rate);
-        self.fill_with(data, out_channels, rate, ramp, &mut limiter);
+        self.fill_with(data, out_channels, rate, ramp, &mut limiter, None);
     }
 
     /// `fill`, with the limiter's state carried between calls by the caller.
@@ -362,6 +367,7 @@ impl Mixer {
         rate: f64,
         ramp: &mut f32,
         limiter: &mut Limiter,
+        mut meter: Option<&mut LiveMeter>,
     ) {
         let tracks = self.tracks.load();
         let master = **self.master.load();
@@ -369,10 +375,17 @@ impl Mixer {
         let mut playing = self.playing.load(Ordering::Relaxed);
         let mut target = if playing { 1.0f32 } else { 0.0f32 };
         let ramp_step = 1.0 / (RAMP_SECONDS * rate as f32).max(1.0);
+        if let Some(meter) = meter.as_mut() {
+            // Only what plays counts towards the integrated reading.
+            meter.begin(&self.meter, rate, playing || pattern_loop.is_some());
+        }
 
         // Fully stopped, fully faded and nothing auditioning: nothing to mix.
         if !playing && *ramp <= 0.0 && pattern_loop.is_none() {
             data.fill(0.0);
+            if let Some(meter) = meter.as_mut() {
+                meter.push_silence(&self.meter, data.len() / out_channels.max(1));
+            }
             return;
         }
 
@@ -474,6 +487,9 @@ impl Mixer {
             }
 
             let (left, right) = master.apply(left, right, limiter);
+            if let Some(meter) = meter.as_mut() {
+                meter.push(&self.meter, left, right);
+            }
 
             match out_channels {
                 0 => {}
@@ -610,13 +626,14 @@ fn start_stream(mixer: Arc<Mixer>) -> Result<(cpal::Stream, u32), String> {
     let on_error = |err| eprintln!("audio output error: {err}");
     let mut ramp = 0.0f32;
     let mut limiter = Limiter::new(sample_rate as f64);
+    let mut meter = LiveMeter::new(sample_rate as f64);
     let mut preview_ramp = 0.0f32;
 
     let stream = match sample_format {
         cpal::SampleFormat::F32 => device.build_output_stream(
             stream_config,
             move |data: &mut [f32], _| {
-                mixer.fill_with(data, channels, sample_rate as f64, &mut ramp, &mut limiter);
+                mixer.fill_with(data, channels, sample_rate as f64, &mut ramp, &mut limiter, Some(&mut meter));
                 mixer.fill_preview(data, channels, sample_rate as f64, &mut preview_ramp);
             },
             on_error,
@@ -634,6 +651,7 @@ fn start_stream(mixer: Arc<Mixer>) -> Result<(cpal::Stream, u32), String> {
                         sample_rate as f64,
                         &mut ramp,
                         &mut limiter,
+                        Some(&mut meter),
                     );
                     mixer.fill_preview(&mut scratch, channels, sample_rate as f64, &mut preview_ramp);
                     for (out, value) in data.iter_mut().zip(scratch.iter()) {
@@ -682,6 +700,40 @@ mod tests {
         let mut data = vec![0.0f32; (seconds * 1000.0).round() as usize * 2];
         mixer.fill(&mut data, 2, 1000.0, &mut ramp);
         data.chunks(2).map(|f| f[0]).collect()
+    }
+
+    #[test]
+    fn the_meter_hears_the_output_and_starts_over_on_a_seek() {
+        let rate = 48_000.0;
+        let mixer = Mixer::default();
+        // A -20 dBFS 1 kHz tone on both sides.
+        let tone: Vec<f32> = (0..480_000)
+            .map(|i| 0.1 * (std::f64::consts::TAU * 1_000.0 * i as f64 / rate).sin() as f32)
+            .collect();
+        let mut track = constant_track(0.0, 0, 48_000, 1.0);
+        track.audio = Arc::new(DecodedAudio {
+            channels: vec![tone.clone(), tone],
+            sample_rate: 48_000,
+            codec: "test".into(),
+            bits_per_sample: None,
+        });
+        mixer.set_tracks(vec![track]);
+        mixer.play();
+
+        let (mut ramp, mut limiter, mut meter) = (1.0, Limiter::new(rate), LiveMeter::new(rate));
+        let mut buffer = vec![0.0f32; 1_024];
+        for _ in 0..(48_000 * 4 / 512) {
+            mixer.fill_with(&mut buffer, 2, rate, &mut ramp, &mut limiter, Some(&mut meter));
+        }
+        let reading = mixer.meter.reading();
+        assert!((reading.integrated.unwrap() - (-20.0)).abs() < 0.2, "{reading:?}");
+        assert!((reading.short_term.unwrap() - (-20.0)).abs() < 0.2);
+
+        mixer.seek(1.0);
+        mixer.fill_with(&mut buffer, 2, rate, &mut ramp, &mut limiter, Some(&mut meter));
+        let fresh = mixer.meter.reading();
+        assert_eq!(fresh.integrated, None);
+        assert!(fresh.seconds < 0.02);
     }
 
     #[test]

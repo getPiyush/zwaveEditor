@@ -228,6 +228,7 @@ export function SessionHeader() {
             onOpenPattern={openSavedPattern}
             onMakeStem={trackCount > 0 && !mixingStem ? () => show("makeStem") : undefined}
             onAddTransition={addTransitionById}
+            canMeasure={trackCount > 0}
           />
         </>
       )}

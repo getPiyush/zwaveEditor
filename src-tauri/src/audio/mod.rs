@@ -6,6 +6,7 @@ pub mod encode;
 pub mod export;
 pub mod fx;
 pub mod history;
+pub mod loudness;
 pub mod master;
 pub mod patch;
 pub mod pattern;
