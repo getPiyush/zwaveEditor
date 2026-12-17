@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 
-import { formatGap, gapBefore, parseGap, shiftGroup, snapMove } from "./clipSnap";
+import { formatGap, formatShift, gapBefore, parseGap, shiftGroup, snapMove } from "./clipSnap";
 
 const settings = { bpm: 120, snap: "beat" as const, masterGain: 1, limiter: true };
 
@@ -65,5 +65,13 @@ describe("moving a group of beats", () => {
 
   it("stops the whole group when its first beat reaches the start", () => {
     expect([...shiftGroup(new Map([[1, 2], [2, 6]]), -5)]).toEqual([[1, 0], [2, 4]]);
+  });
+});
+
+describe("formatShift", () => {
+  it("says how far a dragged beat has gone, and which way", () => {
+    expect(formatShift(2, 120)).toBe("+1 bar");
+    expect(formatShift(-1, 120)).toBe("−2 beats");
+    expect(formatShift(0, 120)).toBe("back where it was");
   });
 });

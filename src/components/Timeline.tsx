@@ -3,7 +3,7 @@ import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } fr
 import { barSeconds, beatSeconds, gridSeconds, snapTime } from "../lib/beat";
 import { AUTOMATION_PARAMS, automatedParams, withLane } from "../lib/automation";
 import { sectionColor } from "../lib/markers";
-import { formatGap, gapBefore, gapNeighbours, parseGap, shiftGroup, snapMove, type Span } from "../lib/clipSnap";
+import { formatGap, formatShift, gapBefore, gapNeighbours, parseGap, shiftGroup, snapMove, type Span } from "../lib/clipSnap";
 import { formatTime } from "../lib/format";
 import { SHARED_SETTINGS, laneFocus, laneIds, memberAt, moveLane, packLanes } from "../lib/lanes";
 import { usePlayhead, type Playhead } from "../lib/playhead";
@@ -138,6 +138,8 @@ interface Moving {
   clipId: number;
   gap: number | null;
   snappedTo: "edge" | "grid" | null;
+  /** How far it has moved from where the drag started, in seconds. */
+  shift: number;
 }
 
 export function Timeline({
@@ -188,6 +190,8 @@ export function Timeline({
   const [rootHeight, setRootHeight] = useState(0);
   const [hoverX, setHoverX] = useState<number | null>(null);
   const [moving, setMoving] = useState<Moving | null>(null);
+  // While tracks are dragged: where each one started, drawn as a faint outline.
+  const [ghosts, setGhosts] = useState<Map<number, number> | null>(null);
 
   // In beat mode the copies of a pattern share a row. While a beat is being
   // dragged the rows hold still, so it doesn't jump rows under the pointer.
@@ -441,7 +445,11 @@ export function Timeline({
       let dragged = false;
       const onMove = (move: PointerEvent) => {
         if (!dragged && Math.abs(move.clientX - startX) < DRAG_THRESHOLD) return;
-        dragged = true;
+        if (!dragged) {
+          dragged = true;
+          setGhosts(starts);
+          window.addEventListener("keydown", onKey, true);
+        }
         const raw = track.offset + (move.clientX - startX) * perPixel;
         if (!beat) {
           onMoveTracks(shiftGroup(starts, raw - track.offset));
@@ -452,14 +460,32 @@ export function Timeline({
         const moved = shiftGroup(starts, placed.offset - track.offset);
         onMoveTracks(moved);
         const lead = moved.get(track.clip.id)!;
-        setMoving({ clipId: track.clip.id, gap: gapBefore(lead, neighbours), snappedTo: placed.snappedTo });
+        setMoving({
+          clipId: track.clip.id,
+          gap: gapBefore(lead, neighbours),
+          snappedTo: placed.snappedTo,
+          shift: lead - track.offset,
+        });
       };
-      const onUp = (up: PointerEvent) => {
+      const finish = () => {
         setMoving(null);
-        // A click on a beat's bar picks it; Shift-click adds it to the picked ones.
-        if (!dragged && onGrip) onPickBeat(track.clip.id, up.shiftKey);
+        setGhosts(null);
         element.removeEventListener("pointermove", onMove);
         element.removeEventListener("pointerup", onUp);
+        window.removeEventListener("keydown", onKey, true);
+      };
+      const onUp = (up: PointerEvent) => {
+        // A click on a beat's bar picks it; Shift-click adds it to the picked ones.
+        if (!dragged && onGrip) onPickBeat(track.clip.id, up.shiftKey);
+        finish();
+      };
+      // Esc mid-drag puts everything back where it started.
+      const onKey = (key: KeyboardEvent) => {
+        if (key.key !== "Escape") return;
+        key.preventDefault();
+        key.stopPropagation();
+        onMoveTracks(new Map(starts));
+        finish();
       };
       element.addEventListener("pointermove", onMove);
       element.addEventListener("pointerup", onUp);
@@ -688,6 +714,23 @@ export function Timeline({
                     dimmed={!member.inMaster || member.muted || (anySoloed && !member.soloed)}
                   />
                 ))}
+                {ghosts &&
+                  members.map((member) => {
+                    const from = ghosts.get(member.clip.id);
+                    if (from === undefined || Math.abs(from - member.offset) < 1e-6) return null;
+                    const left = timeToX(from, view, laneWidth);
+                    const right = timeToX(from + member.clip.durationSecs, view, laneWidth);
+                    if (right <= 0 || left >= laneWidth) return null;
+                    return (
+                      <div
+                        key={`ghost-${member.clip.id}`}
+                        className="track__ghost"
+                        style={{ left, width: right - left, borderColor: colors.peak }}
+                      >
+                        <span className="track__ghost-label">was here · Esc to put back</span>
+                      </div>
+                    );
+                  })}
                 {beat &&
                   members.map((member) => (
                     <TrackGrip
@@ -902,6 +945,8 @@ function TrackGrip({
       {moving && (
         <div className="track__gap" style={{ left: Math.min(Math.max(start, 0), Math.max(0, laneWidth - 180)), top: GRIP_HEIGHT + 4 }}>
           {moving.gap === null ? "first beat" : `gap ${formatGap(moving.gap, bpm)}`}
+          {" · "}
+          {formatShift(moving.shift, bpm)}
           {snapped}
         </div>
       )}

@@ -1033,6 +1033,27 @@ button:disabled {
   pointer-events: none;
 }
 
+/* While a track is dragged: a faint outline where it started. */
+.track__ghost {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  border: 1px dashed;
+  border-radius: 3px;
+  background: rgba(255, 255, 255, 0.04);
+  opacity: 0.7;
+  pointer-events: none;
+}
+
+.track__ghost-label {
+  position: absolute;
+  left: 6px;
+  bottom: 4px;
+  font-size: 10px;
+  color: var(--text-dim);
+  white-space: nowrap;
+}
+
 .track__selection {
   position: absolute;
   top: 0;

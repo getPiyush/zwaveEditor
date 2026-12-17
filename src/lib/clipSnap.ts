@@ -75,6 +75,13 @@ export function formatGap(seconds: number, bpm: number): string {
   return parts.join(" ");
 }
 
+/** How far a beat has been dragged from where it started: "+1 bar", "−2 beats". */
+export function formatShift(seconds: number, bpm: number): string {
+  const size = formatGap(Math.abs(seconds), bpm);
+  if (size === "no gap") return "back where it was";
+  return `${seconds < 0 ? "−" : "+"}${size}`;
+}
+
 /**
  * Reads a typed gap: "2 bars", "1 bar 2 beats", "3 beats", "1.5b", or a bare
  * number of beats. Returns seconds, or null if it can't be read.
