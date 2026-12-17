@@ -80,6 +80,12 @@ export function openNewPattern() {
   useBeat.setState({ patternEditor: { pattern: defaultPattern(bpm), patternId: null, updating: false } });
 }
 
+/** Opens a pattern made elsewhere (a chopped loop, say) as a new one, in beat mode. */
+export function openPattern(pattern: Pattern) {
+  changeMode("beat");
+  useBeat.setState({ patternEditor: { pattern, patternId: null, updating: false } });
+}
+
 /** Opens a kept pattern to place it again, or to start a new one from it. */
 export function openSavedPattern(id: string) {
   const saved = useSession.getState().patterns.find((p) => p.id === id);

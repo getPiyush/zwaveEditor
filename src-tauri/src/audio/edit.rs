@@ -6,6 +6,8 @@
 
 use super::decode::DecodedAudio;
 use super::engine::sample_at;
+use super::progress::Progress;
+use super::stretch;
 
 /// Converts a time span to a frame range, clamped to the clip.
 pub fn frame_range(audio: &DecodedAudio, start_secs: f64, end_secs: f64) -> (usize, usize) {
@@ -331,6 +333,67 @@ pub fn adjust_time(
     })
 }
 
+/// Runs `process` over `[start, end)` of every channel and splices what it
+/// returns back in, however long that is.
+fn replace_range(
+    audio: &DecodedAudio,
+    start: usize,
+    end: usize,
+    process: impl FnOnce(&[Vec<f32>]) -> Result<Vec<Vec<f32>>, String>,
+) -> Result<DecodedAudio, String> {
+    if end <= start {
+        return Err("nothing is selected".to_string());
+    }
+    let selected: Vec<Vec<f32>> = audio
+        .channels
+        .iter()
+        .map(|samples| samples[start.min(samples.len())..end.min(samples.len())].to_vec())
+        .collect();
+    let processed = process(&selected)?;
+    let channels = audio
+        .channels
+        .iter()
+        .zip(processed)
+        .map(|(samples, middle)| {
+            let mut result = Vec::with_capacity(samples.len() - (end - start).min(samples.len()) + middle.len());
+            result.extend_from_slice(&samples[..start.min(samples.len())]);
+            result.extend(middle);
+            result.extend_from_slice(&samples[end.min(samples.len())..]);
+            result
+        })
+        .collect();
+    Ok(DecodedAudio {
+        channels,
+        sample_rate: audio.sample_rate,
+        codec: audio.codec.clone(),
+        bits_per_sample: audio.bits_per_sample,
+    })
+}
+
+/// Makes `[start, end)` `factor` times as long without changing its pitch.
+pub fn stretch_range(
+    audio: &DecodedAudio,
+    start: usize,
+    end: usize,
+    factor: f64,
+    progress: &Progress,
+) -> Result<DecodedAudio, String> {
+    replace_range(audio, start, end, |selected| stretch::stretch(selected, audio.sample_rate, factor, progress))
+}
+
+/// Moves `[start, end)` up or down by `semitones` without changing its length.
+pub fn shift_pitch_range(
+    audio: &DecodedAudio,
+    start: usize,
+    end: usize,
+    semitones: f64,
+    progress: &Progress,
+) -> Result<DecodedAudio, String> {
+    replace_range(audio, start, end, |selected| {
+        stretch::shift_pitch(selected, audio.sample_rate, semitones, progress)
+    })
+}
+
 /// Reverses the audio in the range `[start, end)`, playing it backwards.
 pub fn reverse_range(audio: &DecodedAudio, start: usize, end: usize) -> Result<DecodedAudio, String> {
     if end <= start {
@@ -523,6 +586,21 @@ mod tests {
             codec: "test".into(),
             bits_per_sample: None,
         }
+    }
+
+    #[test]
+    fn a_stretch_or_pitch_shift_replaces_only_the_selection() {
+        let audio = ramp(4_000);
+        let stretched = stretch_range(&audio, 1_000, 2_000, 2.0, &Progress::none()).unwrap();
+        assert_eq!(stretched.frame_count(), 5_000);
+        assert_eq!(&stretched.channels[0][..1_000], &audio.channels[0][..1_000]);
+        assert_eq!(&stretched.channels[1][3_000..], &audio.channels[1][2_000..]);
+
+        let shifted = shift_pitch_range(&audio, 1_000, 2_000, 5.0, &Progress::none()).unwrap();
+        assert_eq!(shifted.frame_count(), 4_000);
+        assert_eq!(&shifted.channels[0][2_000..], &audio.channels[0][2_000..]);
+
+        assert!(stretch_range(&audio, 500, 500, 2.0, &Progress::none()).is_err());
     }
 
     #[test]

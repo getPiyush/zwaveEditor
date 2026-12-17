@@ -13,7 +13,10 @@ import {
   longestRowBars,
   MAX_BPM,
   MIN_BPM,
-  noteName,
+  isChop,
+  rowNoteName,
+  sliceCount,
+  unchopped,
   noteRange,
   parseLength,
   resizeRow,
@@ -266,7 +269,7 @@ export function PatternDialog({ initial, bpm, title, isUpdate, note, onCommit, o
     const sound = { kind: "sample" as const, ...sample };
     const row = pattern.rows.find((r) => r.id === recordFor);
     if (row) {
-      updateRow(row.id, { sound, ...transposeRow(row, 60 - row.note), choke: false });
+      updateRow(row.id, { sound, ...transposeRow(unchopped(row), 60 - unchopped(row).note), choke: false });
     } else {
       setPattern((current) => ({
         ...current,
@@ -287,7 +290,7 @@ export function PatternDialog({ initial, bpm, title, isUpdate, note, onCommit, o
         const name = path.split(/[\\/]/).pop() ?? path;
         updateRow(row.id, {
           sound: { kind: "sample", path, name },
-          ...transposeRow(row, 60 - row.note),
+          ...transposeRow(unchopped(row), 60 - unchopped(row).note),
           choke: false,
         });
       } catch (err) {
@@ -300,7 +303,7 @@ export function PatternDialog({ initial, bpm, title, isUpdate, note, onCommit, o
       if (!preset) return;
       updateRow(row.id, {
         sound: { kind: "analog", patch: preset.patch },
-        ...transposeRow(row, preset.note - row.note),
+        ...transposeRow(unchopped(row), preset.note - unchopped(row).note),
         choke: preset.choke,
         gain: preset.gain,
       });
@@ -311,7 +314,7 @@ export function PatternDialog({ initial, bpm, title, isUpdate, note, onCommit, o
     updateRow(row.id, {
       sound: { kind: "synth", voice: info.voice },
       // Shift the whole row, so a melody keeps its shape in the new register.
-      ...transposeRow(row, info.note - row.note),
+      ...transposeRow(unchopped(row), info.note - unchopped(row).note),
       choke: info.choke,
       gain: info.gain,
     });
@@ -685,7 +688,11 @@ export function PatternDialog({ initial, bpm, title, isUpdate, note, onCommit, o
                       </optgroup>
                     ))}
                     <option value={SAMPLE_OPTION}>
-                      {row.sound.kind === "sample" ? `File: ${row.sound.name}` : "Load sample…"}
+                      {row.sound.kind === "sample"
+                        ? isChop(row)
+                          ? `Chop: ${row.sound.name} (${sliceCount(row)} slices)`
+                          : `File: ${row.sound.name}`
+                        : "Load sample…"}
                     </option>
                     <option value={RECORD_OPTION}>Record sound…</option>
                   </select>
@@ -696,7 +703,9 @@ export function PatternDialog({ initial, bpm, title, isUpdate, note, onCommit, o
                       value={row.note}
                       onChange={(event) => updateRow(row.id, { note: Number(event.target.value) })}
                       title={
-                        row.sound.kind === "sample"
+                        isChop(row)
+                          ? "Slice for new steps"
+                          : row.sound.kind === "sample"
                           ? "Note for new steps (C4 plays the sample as recorded)"
                           : "Note for new steps"
                       }
@@ -704,7 +713,7 @@ export function PatternDialog({ initial, bpm, title, isUpdate, note, onCommit, o
                     >
                       {noteOptions(row).map((note) => (
                         <option key={note} value={note}>
-                          {noteName(note)}
+                          {rowNoteName(row, note)}
                         </option>
                       ))}
                     </select>
@@ -895,17 +904,17 @@ export function PatternDialog({ initial, bpm, title, isUpdate, note, onCommit, o
                                   editing === "velocity" && on
                                     ? `Velocity ${Math.round(velocityAt(row, index) * 100)}% · drag up or down`
                                     : slid
-                                      ? `Slides in${hasNoteBefore(row, index) ? "" : " from the row's last note as it loops round (the very first time, it just plays)"} · ${noteName(note)}`
+                                      ? `Slides in${hasNoteBefore(row, index) ? "" : " from the row's last note as it loops round (the very first time, it just plays)"} · ${rowNoteName(row, note)}`
                                       : melodic
-                                      ? `${noteName(note)} · scroll or ↑/↓ to change`
+                                      ? `${rowNoteName(row, note)} · scroll or ↑/↓ to change`
                                       : undefined
                                 }
                                 aria-label={`${rowBars(row) > 1 ? `Bar ${bar + 1}, step ${offset + 1}` : `Step ${index + 1}`}${
-                                  melodic ? `, ${noteName(note)}` : ""
+                                  melodic ? `, ${rowNoteName(row, note)}` : ""
                                 }${slid ? ", slides in" : ""}`}
                                 aria-pressed={on}
                               >
-                                {melodic && stepsPerBeat(row) <= 4 ? noteName(note) : null}
+                                {melodic && stepsPerBeat(row) <= 4 ? rowNoteName(row, note) : null}
                               </button>
                             );
                           })}

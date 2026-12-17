@@ -1,6 +1,6 @@
 import { create } from "zustand";
 
-import { repeatRange } from "../lib/api";
+import { repeatRange, reverseRange } from "../lib/api";
 import { barSeconds, beatSeconds, gridSeconds } from "../lib/beat";
 import { shiftGroup } from "../lib/clipSnap";
 import type { NewTrackSource, ProjectItem, Selection, Track } from "../types";
@@ -239,6 +239,17 @@ export async function repeatSelection(count: number) {
     set({ selection: null });
   } catch {
     // The dialog stays open; nothing changed.
+  }
+}
+
+/** Plays the selection backwards; it stays selected, to hear it or undo it. */
+export async function reverseSelection() {
+  const { selection } = get();
+  if (!selection) return;
+  try {
+    clipEdited(await reverseRange(selection.clipId, selection.start, selection.end), "Reverse");
+  } catch (err) {
+    setError(err instanceof Error ? err.message : String(err));
   }
 }
 

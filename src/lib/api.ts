@@ -395,6 +395,26 @@ export function adjustTime(
   });
 }
 
+/** Makes the range `factor` times as long, keeping its pitch. */
+export function stretchRange(clipId: number, start: number, end: number, factor: number, job?: number): Promise<ClipInfo> {
+  return invoke<ClipInfo>("stretch_range", { clipId, startSecs: start, endSecs: end, factor, job: job ?? null });
+}
+
+/** Moves the range's pitch by `semitones`, keeping its length. */
+export function shiftPitch(clipId: number, start: number, end: number, semitones: number, job?: number): Promise<ClipInfo> {
+  return invoke<ClipInfo>("shift_pitch", { clipId, startSecs: start, endSecs: end, semitones, job: job ?? null });
+}
+
+/** Where the hits in the range start, in seconds from its start; the first is always 0. */
+export function detectOnsets(clipId: number, start: number, end: number, sensitivity: number): Promise<number[]> {
+  return invoke<number[]>("detect_onsets", { clipId, startSecs: start, endSecs: end, sensitivity });
+}
+
+/** Saves the range as a sound file pattern rows can play. */
+export function saveRangeAsSample(clipId: number, start: number, end: number, name: string): Promise<RecordedSample> {
+  return invoke<RecordedSample>("save_range_as_sample", { clipId, startSecs: start, endSecs: end, name });
+}
+
 export function reverseRange(clipId: number, start: number, end: number): Promise<ClipInfo> {
   return invoke<ClipInfo>("reverse_range", { clipId, startSecs: start, endSecs: end });
 }

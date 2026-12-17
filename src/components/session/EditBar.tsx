@@ -7,6 +7,7 @@ import {
   fillerGapOf,
   paste,
   pastePoint,
+  reverseSelection,
   setFiller,
   setFillerGapDraft,
   setSelection,
@@ -58,7 +59,13 @@ export function EditBar() {
           <button type="button" onClick={() => show("repeat")}>
             Repeat…
           </button>
-          <button type="button" onClick={() => show("adjustWave")}>
+          <button type="button" onClick={() => void reverseSelection()} title="Play the selection backwards">
+            Reverse
+          </button>
+          <button type="button" onClick={() => show("slice")} title="Cut the selection into slices and make a pattern that plays them">
+            Slice…
+          </button>
+          <button type="button" onClick={() => show("adjustWave")} title="Volume, pitch, time-stretch, fit to tempo, fades and voice">
             Adjust…
           </button>
           <button type="button" onClick={() => setSelection(null)}>

@@ -10,6 +10,7 @@ interface DialogsState {
   recording: boolean;
   repeat: boolean;
   adjustWave: boolean;
+  slice: boolean;
   makeStem: boolean;
   /** Beat mode: start a song from a genre template. */
   templates: boolean;
@@ -40,6 +41,7 @@ export const useDialogs = create<DialogsState>(() => ({
   recording: false,
   repeat: false,
   adjustWave: false,
+  slice: false,
   makeStem: false,
   templates: false,
   closePrompt: false,

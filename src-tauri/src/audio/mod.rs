@@ -13,6 +13,8 @@ pub mod pattern;
 pub mod peaks;
 pub mod progress;
 pub mod recording;
+pub mod slice;
+pub mod stretch;
 pub mod synth;
 pub mod tone;
 pub mod transition;

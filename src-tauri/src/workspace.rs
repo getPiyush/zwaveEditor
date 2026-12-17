@@ -133,10 +133,24 @@ impl Workspace {
 
 /// Writes a recorded sound under the next free "Recording N.wav" name.
 pub fn save_sample(samples_dir: &Path, audio: &DecodedAudio) -> Result<PathBuf, String> {
+    save_sample_as(samples_dir, audio, "Recording")
+}
+
+/// `save_sample`, named "`stem` 1.wav", "`stem` 2.wav" and so on. Characters
+/// a file name can't hold become spaces.
+pub fn save_sample_as(samples_dir: &Path, audio: &DecodedAudio, stem: &str) -> Result<PathBuf, String> {
     std::fs::create_dir_all(samples_dir)
         .map_err(|e| format!("could not create the samples folder: {e}"))?;
+    let stem: String = stem
+        .chars()
+        .map(|c| if c.is_control() || "/\\:*?\"<>|".contains(c) { ' ' } else { c })
+        .collect();
+    let stem = match stem.trim() {
+        "" => "Sample",
+        trimmed => trimmed,
+    };
     let path = (1u32..)
-        .map(|n| samples_dir.join(format!("Recording {n}.wav")))
+        .map(|n| samples_dir.join(format!("{stem} {n}.wav")))
         .find(|path| !path.exists())
         .ok_or_else(|| "the samples folder is full".to_string())?;
     // Float keeps the samples exactly as they are in memory.
@@ -818,5 +832,23 @@ mod marker_tests {
         assert!(text.contains("\"startSecs\":32.0"));
         let back: ProjectFile = serde_json::from_str(&text).unwrap();
         assert_eq!(back.markers, vec![marker]);
+    }
+}
+
+#[cfg(test)]
+mod sample_tests {
+    use super::*;
+
+    #[test]
+    fn samples_are_named_after_what_they_hold_and_never_overwrite() {
+        let dir = std::env::temp_dir().join(format!("zwave-samples-{}", std::process::id()));
+        let audio = crate::audio::edit::silence(100, 44_100, 2);
+        let first = save_sample_as(&dir, &audio, "Drum loop: chop").unwrap();
+        let second = save_sample_as(&dir, &audio, "Drum loop: chop").unwrap();
+        assert_eq!(first.file_name().unwrap(), "Drum loop  chop 1.wav");
+        assert_eq!(second.file_name().unwrap(), "Drum loop  chop 2.wav");
+        assert_eq!(save_sample_as(&dir, &audio, "  ").unwrap().file_name().unwrap(), "Sample 1.wav");
+        assert_eq!(save_sample(&dir, &audio).unwrap().file_name().unwrap(), "Recording 1.wav");
+        std::fs::remove_dir_all(&dir).unwrap();
     }
 }

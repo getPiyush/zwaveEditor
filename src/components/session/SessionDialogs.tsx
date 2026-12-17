@@ -1,7 +1,7 @@
 import { stopRecording } from "../../lib/api";
 import { nextStemName, stemsUsedBy } from "../../lib/stem";
 import { xToTime } from "../../lib/waveform";
-import { useBeatSettings, usePatternDraftOpen } from "../../state/beat";
+import { openPattern, useBeat, useBeatSettings, usePatternDraftOpen } from "../../state/beat";
 import { hide, setProjectDialog, useDialogs } from "../../state/dialogs";
 import {
   addFromProject,
@@ -11,6 +11,7 @@ import {
   repeatSelection,
   setSelection,
   useEditing,
+  useSelectedTrack,
 } from "../../state/editing";
 import {
   changeWorkspace,
@@ -40,6 +41,7 @@ import { setTuneDrop, useView } from "../../state/view";
 import type { TuneDrop } from "../../types";
 import { AddTrackDialog } from "../AddTrackDialog";
 import { AdjustWaveDialog } from "../AdjustWaveDialog";
+import { SliceDialog } from "../SliceDialog";
 import { ConfirmDialog } from "../ConfirmDialog";
 import { ExportDialog } from "../ExportDialog";
 import { ProjectDialog } from "../ProjectDialog";
@@ -63,6 +65,7 @@ export function SessionDialogs() {
       <Templates />
       <Repeat />
       <AdjustWave />
+      <Slice />
       <RecoveryPrompt />
       <ClosePrompt />
     </>
@@ -240,11 +243,34 @@ function Repeat() {
   return <RepeatDialog selection={selection} onRepeat={repeatSelection} onClose={() => hide("repeat")} />;
 }
 
+function Slice() {
+  const open = useDialogs((s) => s.slice);
+  const selection = useEditing((s) => s.selection);
+  const track = useSelectedTrack();
+  const bpm = useBeat((s) => s.beat.bpm);
+  if (!open || !selection || !track || selection.end <= selection.start) return null;
+  return (
+    <SliceDialog
+      selection={selection}
+      clip={track.clip}
+      bpm={bpm}
+      onChop={(pattern) => {
+        hide("slice");
+        openPattern(pattern);
+      }}
+      onClose={() => hide("slice")}
+    />
+  );
+}
+
 function AdjustWave() {
   const open = useDialogs((s) => s.adjustWave);
   const selection = useEditing((s) => s.selection);
+  const bpm = useBeat((s) => s.beat.bpm);
   if (!open || !selection) return null;
-  return <AdjustWaveDialog selection={selection} onClipUpdated={clipEdited} onClose={() => hide("adjustWave")} />;
+  return (
+    <AdjustWaveDialog selection={selection} bpm={bpm} onClipUpdated={clipEdited} onClose={() => hide("adjustWave")} />
+  );
 }
 
 /** When an autosave was made, in words. */

@@ -107,8 +107,21 @@ pub enum RowSound {
         path: String,
         #[serde(default)]
         name: String,
+        /// A chopped loop: where each slice starts in the file, in seconds.
+        /// Each step's note then picks a slice (0 is the first) rather than
+        /// a pitch, and the slice plays as it was recorded.
+        #[serde(default)]
+        #[cfg_attr(test, ts(as = "Option<Vec<f64>>", optional))]
+        slices: Vec<f64>,
     },
 }
+
+/// The most slices a chopped loop may have.
+pub const MAX_SLICES: usize = 64;
+
+/// Fades at a slice's edges, so cutting mid-waveform doesn't click.
+const SLICE_FADE_IN_SECONDS: f64 = 0.001;
+const SLICE_FADE_OUT_SECONDS: f64 = 0.004;
 
 #[derive(Debug, Clone, Deserialize)]
 #[cfg_attr(test, derive(ts_rs::TS), ts(export))]
@@ -277,6 +290,18 @@ impl Pattern {
         if self.rows.iter().any(|r| r.steps.len() > MAX_ROW_BARS * r.division.steps_per_bar()) {
             return Err(format!("a row can be at most {MAX_ROW_BARS} bars long"));
         }
+        for row in &self.rows {
+            if let RowSound::Sample { slices, .. } = &row.sound {
+                if slices.len() > MAX_SLICES {
+                    return Err(format!("a chopped loop can have at most {MAX_SLICES} slices"));
+                }
+                let in_order = slices.iter().all(|s| s.is_finite() && *s >= 0.0)
+                    && slices.windows(2).all(|pair| pair[0] < pair[1]);
+                if !in_order {
+                    return Err("a chopped loop's slices must run in order".to_string());
+                }
+            }
+        }
         Ok(())
     }
 }
@@ -388,13 +413,15 @@ pub fn render_with(pattern: &Pattern, progress: &Progress) -> Result<DecodedAudi
 
         // Each distinct note (or phrase) is rendered, or decoded and repitched, once.
         let mut hits: HashMap<Vec<u32>, Hit> = HashMap::new();
+        // A sample row's file is decoded once, however many notes it plays.
+        let mut source: Option<DecodedAudio> = None;
         let fade = (CHOKE_FADE_SECONDS * rate) as usize;
         for (k, (start, velocity, notes)) in phrases.iter().enumerate() {
             let (start, velocity) = (*start, *velocity);
             let key: Vec<u32> = notes.iter().flat_map(|(at, note)| [at.to_bits(), note.to_bits()]).collect();
             let hit = match hits.entry(key) {
                 std::collections::hash_map::Entry::Occupied(entry) => entry.into_mut(),
-                std::collections::hash_map::Entry::Vacant(entry) => entry.insert(row_hit(row, notes, step)?),
+                std::collections::hash_map::Entry::Vacant(entry) => entry.insert(row_hit(row, notes, step, &mut source)?),
             };
             // A choked hit plays until the next onset (wrapping), then fades.
             let limit = if row.choke && phrases.len() > 1 {
@@ -462,7 +489,12 @@ impl Hit {
 }
 
 /// A row's hit for a phrase: one note, or (on the EDM synth) notes slid together.
-fn row_hit(row: &PatternRow, notes: &[(f32, f32)], step: f64) -> Result<Hit, String> {
+fn row_hit(
+    row: &PatternRow,
+    notes: &[(f32, f32)],
+    step: f64,
+    source: &mut Option<DecodedAudio>,
+) -> Result<Hit, String> {
     let note = notes[0].1;
     match &row.sound {
         RowSound::Analog { patch } => {
@@ -476,17 +508,63 @@ fn row_hit(row: &PatternRow, notes: &[(f32, f32)], step: f64) -> Result<Hit, Str
                 right: mono,
             })
         }
-        RowSound::Sample { path, .. } => {
-            let audio = decode::decode_file(Path::new(path)).map_err(|e| {
-                let name = Path::new(path)
-                    .file_name()
-                    .map(|n| n.to_string_lossy().into_owned())
-                    .unwrap_or_else(|| path.clone());
-                format!("could not load {name}: {e}")
-            })?;
-            Ok(resample_hit(&audio, note))
+        RowSound::Sample { path, slices, .. } => {
+            if source.is_none() {
+                *source = Some(decode::decode_file(Path::new(path)).map_err(|e| {
+                    let name = Path::new(path)
+                        .file_name()
+                        .map(|n| n.to_string_lossy().into_owned())
+                        .unwrap_or_else(|| path.clone());
+                    format!("could not load {name}: {e}")
+                })?);
+            }
+            let audio = source.as_ref().expect("decoded above");
+            if slices.is_empty() {
+                Ok(resample_hit(audio, note))
+            } else {
+                Ok(slice_hit(audio, slices, note))
+            }
         }
     }
+}
+
+/// One slice of a chopped loop, at the pattern rate, as it was recorded.
+/// `note` picks the slice; one out of range plays nothing.
+fn slice_hit(audio: &DecodedAudio, slices: &[f64], note: f32) -> Hit {
+    let index = note.round();
+    let rate = audio.sample_rate as f64;
+    let total = audio.frame_count();
+    let bounds = (index >= 0.0 && (index as usize) < slices.len().min(MAX_SLICES)).then(|| {
+        let i = index as usize;
+        let start = ((slices[i].max(0.0) * rate) as usize).min(total);
+        let end = slices
+            .get(i + 1)
+            .map(|next| ((next.max(0.0) * rate) as usize).min(total))
+            .unwrap_or(total)
+            .max(start);
+        (start, end)
+    });
+    let Some((start, end)) = bounds else {
+        return Hit { left: Vec::new(), right: Vec::new() };
+    };
+    let step = rate / PATTERN_RATE as f64;
+    let frames = ((end - start) as f64 / step).floor() as usize;
+    let fade_in = (SLICE_FADE_IN_SECONDS * PATTERN_RATE as f64) as usize;
+    let fade_out = (SLICE_FADE_OUT_SECONDS * PATTERN_RATE as f64) as usize;
+    let read = |channel: &[f32]| -> Vec<f32> {
+        let slice = &channel[start.min(channel.len())..end.min(channel.len())];
+        (0..frames)
+            .map(|i| {
+                let edge = (i as f32 / fade_in.max(1) as f32)
+                    .min((frames - i) as f32 / fade_out.max(1) as f32)
+                    .min(1.0);
+                sample_at(slice, i as f64 * step) * edge
+            })
+            .collect()
+    };
+    let left = read(&audio.channels[0]);
+    let right = if audio.channels.len() > 1 { read(&audio.channels[1]) } else { left.clone() };
+    Hit { left, right }
 }
 
 /// Converts a sample to the pattern rate, repitched so that note 60 plays it
@@ -957,6 +1035,80 @@ mod tests {
             r.steps[i] = true;
         }
         r
+    }
+
+    #[test]
+    fn a_slice_plays_its_own_stretch_of_the_loop_with_soft_edges() {
+        // Four quarter-second stretches at different levels, at 22.05 kHz.
+        let rate = 22_050u32;
+        let quarter = rate as usize / 4;
+        let channel: Vec<f32> = (0..4 * quarter).map(|i| 0.1 * (1 + i / quarter) as f32).collect();
+        let audio = DecodedAudio {
+            channels: vec![channel],
+            sample_rate: rate,
+            codec: "test".into(),
+            bits_per_sample: None,
+        };
+        let slices = [0.0, 0.25, 0.5, 0.75];
+
+        let third = slice_hit(&audio, &slices, 2.0);
+        // Resampled to the pattern rate: a quarter second there too.
+        assert!((third.frames() as i64 - PATTERN_RATE as i64 / 4).abs() <= 2);
+        assert!((third.left[third.frames() / 2] - 0.3).abs() < 1e-4);
+        assert_eq!(third.left, third.right, "mono plays on both sides");
+        assert!(third.left[0].abs() < 0.01, "fades in");
+        assert!(third.left[third.frames() - 1].abs() < 0.01, "fades out");
+
+        // The last slice runs to the end of the file.
+        let last = slice_hit(&audio, &slices, 3.0);
+        assert!((last.left[last.frames() / 2] - 0.4).abs() < 1e-4);
+        // A slice that isn't there is silent.
+        assert_eq!(slice_hit(&audio, &slices, 7.0).frames(), 0);
+        assert_eq!(slice_hit(&audio, &slices, -1.0).frames(), 0);
+    }
+
+    #[test]
+    fn a_chop_pattern_from_the_ui_plays_its_slices_in_the_order_its_steps_ask() {
+        // A one-second loop in four stretches at 0.1, 0.2, 0.3 and 0.4.
+        let rate = 44_100u32;
+        let quarter = rate as usize / 4;
+        let channel: Vec<f32> = (0..4 * quarter).map(|i| 0.1 * (1 + i / quarter) as f32).collect();
+        let path = std::env::temp_dir().join(format!("zwave-chop-{}.wav", std::process::id()));
+        crate::audio::export::write_wav(&path, &[channel.clone(), channel], rate, crate::audio::export::BitDepth::Float32)
+            .unwrap();
+
+        // At 60 BPM a sixteenth is a quarter second: slice 3 first, then slice 0.
+        let json = format!(
+            r#"{{"bpm": 60, "bars": 1, "swing": 0, "rows": [{{
+                "sound": {{"kind": "sample", "path": {path:?}, "name": "loop", "slices": [0, 0.25, 0.5, 0.75]}},
+                "steps": [true, true, false, false, false, false, false, false, false, false, false, false, false, false, false, false],
+                "stepNotes": [3, 0], "gain": 1, "note": 0, "choke": true, "muted": false
+            }}]}}"#,
+            path = path.to_string_lossy()
+        );
+        let pattern: Pattern = serde_json::from_str(&json).unwrap();
+        let audio = render(&pattern).unwrap();
+        std::fs::remove_file(&path).ok();
+
+        let left = &audio.channels[0];
+        let step = PATTERN_RATE as usize / 4;
+        assert!((left[step / 2] - 0.4).abs() < 1e-3, "slice 4 plays first: {}", left[step / 2]);
+        assert!((left[step + step / 2] - 0.1).abs() < 1e-3, "then slice 1: {}", left[step + step / 2]);
+        assert!(left[3 * step].abs() < 1e-6, "and nothing after");
+    }
+
+    #[test]
+    fn chopped_loops_need_their_slices_in_order() {
+        let chop = |slices: Vec<f64>| {
+            let mut r = row(Voice::Kick, &[0]);
+            r.sound = RowSound::Sample { path: "loop.wav".into(), name: "loop".into(), slices };
+            pattern(vec![r], 1).validate()
+        };
+        assert!(chop(vec![0.0, 0.5, 1.0]).is_ok());
+        assert!(chop(vec![0.0, 0.5, 0.5]).is_err());
+        assert!(chop(vec![0.5, 0.2]).is_err());
+        assert!(chop(vec![f64::NAN]).is_err());
+        assert!(chop((0..65).map(|i| i as f64).collect()).is_err());
     }
 
     #[test]

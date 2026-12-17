@@ -2,4 +2,10 @@
 import type { SynthPatch } from "./SynthPatch";
 import type { SynthVoice } from "./SynthVoice";
 
-export type RowSound = { "kind": "synth", voice: SynthVoice, } | { "kind": "analog", patch: SynthPatch, } | { "kind": "sample", path: string, name: string, };
+export type RowSound = { "kind": "synth", voice: SynthVoice, } | { "kind": "analog", patch: SynthPatch, } | { "kind": "sample", path: string, name: string, 
+/**
+ * A chopped loop: where each slice starts in the file, in seconds.
+ * Each step's note then picks a slice (0 is the first) rather than
+ * a pitch, and the slice plays as it was recorded.
+ */
+slices?: Array<number>, };

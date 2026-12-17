@@ -192,8 +192,29 @@ export function rowIsTuned(row: PatternRow): boolean {
   return row.sound.kind !== "synth" || voiceInfo(row.sound.voice).tuned;
 }
 
+/** How many slices a chopped loop has; 0 for any other row. */
+export function sliceCount(row: PatternRow): number {
+  return row.sound.kind === "sample" ? (row.sound.slices?.length ?? 0) : 0;
+}
+
+/** Whether a row plays a chopped loop, its steps picking slices rather than notes. */
+export function isChop(row: PatternRow): boolean {
+  return sliceCount(row) > 0;
+}
+
+/** A chop row's steps hold slices, not notes: drop them before it takes another sound. */
+export function unchopped(row: PatternRow): PatternRow {
+  return isChop(row) ? { ...row, note: 60, stepNotes: undefined } : row;
+}
+
+/** What a step's note reads as: a note name, or on a chop row the slice ("S3"). */
+export function rowNoteName(row: PatternRow, note: number): string {
+  return isChop(row) ? `S${Math.round(note) + 1}` : noteName(note);
+}
+
 /** The note range offered for a row: each voice's natural register. */
 export function noteRange(row: PatternRow): [number, number] {
+  if (isChop(row)) return [0, sliceCount(row) - 1];
   if (row.sound.kind === "sample") return [36, 84];
   if (row.sound.kind === "analog") return presetOf(row.sound.patch)?.range ?? [24, 96];
   return voiceInfo(row.sound.voice).range;
