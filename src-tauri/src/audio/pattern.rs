@@ -88,6 +88,12 @@ pub struct PatternRow {
     #[serde(default)]
     #[cfg_attr(test, ts(as = "Option<Vec<Option<f32>>>", optional))]
     pub velocities: Vec<Option<f32>>,
+    /// Steps that slide in from the note before rather than starting a new
+    /// one: the note is held and its pitch bends over the patch's glide.
+    /// Only the EDM synth slides; other sounds play these steps as usual.
+    #[serde(default)]
+    #[cfg_attr(test, ts(as = "Option<Vec<bool>>", optional))]
+    pub slides: Vec<bool>,
     /// Each hit cuts the previous one off, like a single 808 or an open hat.
     #[serde(default)]
     pub choke: bool,
@@ -254,9 +260,21 @@ pub fn render_with(pattern: &Pattern, progress: &Progress) -> Result<DecodedAudi
         // The row loops on its own length, so a one-bar drum row and a
         // four-bar melody run side by side; a row longer than the clip is cut.
         // Gaps start nothing, and each playing section starts the row afresh.
-        let mut starts: Vec<(usize, f32, f32)> = Vec::new();
+        let slides = matches!(row.sound, RowSound::Analog { .. });
+        let mut starts: Vec<Onset> = Vec::new();
+        // Which unbroken run of the row a step is in: a gap or a section
+        // starting again begins a new one, and a slide never crosses into it.
+        let mut run = 0usize;
+        let mut last_local: Option<usize> = None;
         for (step_index, local) in section_steps.iter().enumerate() {
-            let Some(local) = local else { continue };
+            let Some(local) = *local else {
+                last_local = None;
+                continue;
+            };
+            if last_local.is_none_or(|last| local <= last) {
+                run += 1;
+            }
+            last_local = Some(local);
             let index = local % row.steps.len();
             if !row.steps[index] {
                 continue;
@@ -272,22 +290,48 @@ pub fn render_with(pattern: &Pattern, progress: &Progress) -> Result<DecodedAudi
                 .filter(|v| v.is_finite())
                 .map(|v| v.clamp(0.0, 1.0))
                 .unwrap_or(1.0);
-            starts.push((((seconds * rate).round() as usize) % total, note, velocity));
+            starts.push(Onset {
+                start: ((seconds * rate).round() as usize) % total,
+                at: seconds,
+                note,
+                velocity,
+                slide: slides && row.slides.get(index).copied().unwrap_or(false),
+                run,
+            });
         }
-        starts.sort_unstable_by_key(|(start, _, _)| *start);
-        starts.dedup_by_key(|(start, _, _)| *start);
+        starts.sort_by_key(|onset| onset.start);
+        starts.dedup_by_key(|onset| onset.start);
 
-        // Each distinct note is rendered (or decoded and repitched) once.
-        let mut hits: HashMap<u32, Hit> = HashMap::new();
+        // A slid step joins the note before it, in the same run, into one phrase.
+        let mut phrases: Vec<(usize, f32, Vec<(f32, f32)>)> = Vec::new();
+        let mut previous: Option<&Onset> = None;
+        for onset in &starts {
+            let joins = onset.slide && previous.is_some_and(|p| p.run == onset.run && p.start < onset.start);
+            match phrases.last_mut() {
+                // Times are made relative to the phrase's first onset below.
+                Some((_, _, notes)) if joins => notes.push((onset.at as f32, onset.note)),
+                _ => phrases.push((onset.start, onset.velocity, vec![(onset.at as f32, onset.note)])),
+            }
+            previous = Some(onset);
+        }
+        for (_, _, notes) in &mut phrases {
+            let origin = notes[0].0;
+            notes.iter_mut().for_each(|n| n.0 -= origin);
+        }
+
+        // Each distinct note (or phrase) is rendered, or decoded and repitched, once.
+        let mut hits: HashMap<Vec<u32>, Hit> = HashMap::new();
         let fade = (CHOKE_FADE_SECONDS * rate) as usize;
-        for (k, &(start, note, velocity)) in starts.iter().enumerate() {
-            let hit = match hits.entry(note.to_bits()) {
+        for (k, (start, velocity, notes)) in phrases.iter().enumerate() {
+            let (start, velocity) = (*start, *velocity);
+            let key: Vec<u32> = notes.iter().flat_map(|(at, note)| [at.to_bits(), note.to_bits()]).collect();
+            let hit = match hits.entry(key) {
                 std::collections::hash_map::Entry::Occupied(entry) => entry.into_mut(),
-                std::collections::hash_map::Entry::Vacant(entry) => entry.insert(row_hit(row, note, step)?),
+                std::collections::hash_map::Entry::Vacant(entry) => entry.insert(row_hit(row, notes, step)?),
             };
             // A choked hit plays until the next onset (wrapping), then fades.
-            let limit = if row.choke && starts.len() > 1 {
-                let next = starts.get(k + 1).map(|(s, _, _)| *s).unwrap_or(starts[0].0 + total);
+            let limit = if row.choke && phrases.len() > 1 {
+                let next = phrases.get(k + 1).map(|p| p.0).unwrap_or(phrases[0].0 + total);
                 (next - start + fade).min(hit.frames())
             } else if row.choke {
                 hit.frames().min(total)
@@ -326,6 +370,18 @@ pub fn render_with(pattern: &Pattern, progress: &Progress) -> Result<DecodedAudi
     })
 }
 
+/// One lit step of a row, where it lands and what it plays.
+struct Onset {
+    /// Frame in the clip.
+    start: usize,
+    /// Seconds into the clip, before wrapping.
+    at: f64,
+    note: f32,
+    velocity: f32,
+    slide: bool,
+    run: usize,
+}
+
 /// One stereo hit for a row, at the pattern rate.
 struct Hit {
     left: Vec<f32>,
@@ -338,10 +394,12 @@ impl Hit {
     }
 }
 
-fn row_hit(row: &PatternRow, note: f32, step: f64) -> Result<Hit, String> {
+/// A row's hit for a phrase: one note, or (on the EDM synth) notes slid together.
+fn row_hit(row: &PatternRow, notes: &[(f32, f32)], step: f64) -> Result<Hit, String> {
+    let note = notes[0].1;
     match &row.sound {
         RowSound::Analog { patch } => {
-            let (left, right) = patch::render(patch, note, step, PATTERN_RATE);
+            let (left, right) = patch::render_phrase(patch, notes, step, PATTERN_RATE);
             Ok(Hit { left, right })
         }
         RowSound::Synth { voice } => {
@@ -400,6 +458,7 @@ mod tests {
             note: 45.0,
             step_notes: Vec::new(),
             velocities: Vec::new(),
+            slides: Vec::new(),
             choke: false,
             muted: false,
         }
@@ -636,6 +695,67 @@ mod tests {
         let level = |from: f64, to: f64| peak(&left[(from * rate) as usize..(to * rate) as usize]);
         assert!(level(0.4, 0.45) > 0.1, "still held");
         assert!(level(0.6, 1.9) < 1e-4, "released");
+    }
+
+    /// A one-bar sine bass on steps 0 and 4, the second on `second`, sliding if asked.
+    fn slide_pattern(second: f32, slide: bool, sound: &str) -> Pattern {
+        let json = format!(
+            r#"{{"bpm": 120, "bars": 1, "swing": 0, "rows": [
+                {{"sound": {sound},
+                 "steps": [true,false,false,false,true,false,false,false,false,false,false,false,false,false,false,false],
+                 "stepNotes": [48,null,null,null,{second}], "slides": [false,false,false,false,{slide}], "note": 48}}
+            ]}}"#
+        );
+        serde_json::from_str(&json).unwrap()
+    }
+
+    const SINE: &str = r#"{"kind": "analog", "patch": {"wave": "sine", "attack": 0.001, "decay": 0, "sustain": 1,
+        "release": 0.01, "length": 4, "glide": 0.1}}"#;
+
+    /// Upward zero crossings per second over a stretch of the clip.
+    fn pitch(samples: &[f32], from: f64, to: f64) -> f64 {
+        let rate = PATTERN_RATE as f64;
+        let part = &samples[(from * rate) as usize..(to * rate) as usize];
+        part.windows(2).filter(|w| w[0] < 0.0 && w[1] >= 0.0).count() as f64 / (to - from)
+    }
+
+    #[test]
+    fn a_slid_step_bends_into_its_note_without_starting_again() {
+        let slid = render(&slide_pattern(60.0, true, SINE)).unwrap();
+        let left = &slid.channels[0];
+        let rate = PATTERN_RATE as f64;
+        // Step 4 is half a second in. C3 is 130.8 Hz, C4 261.6 Hz.
+        assert!((pitch(left, 0.1, 0.45) - 130.8).abs() < 6.0);
+        assert!((pitch(left, 0.65, 0.95) - 261.6).abs() < 6.0);
+        // Partway through the glide, the pitch is between the two.
+        let mid = pitch(left, 0.52, 0.58);
+        assert!(mid > 150.0 && mid < 250.0, "gliding: {mid} Hz");
+        // No new attack: the level never dips around the join.
+        let around = &left[(0.48 * rate) as usize..(0.53 * rate) as usize];
+        let quietest = around.chunks(400).map(|c| c.iter().fold(0.0f32, |m, s| m.max(s.abs()))).fold(1.0f32, f32::min);
+        assert!(quietest > 0.5, "held through the slide: {quietest}");
+        // The first note is held on to the end of the slid note's own length.
+        assert!(peak(&left[(0.95 * rate) as usize..(0.99 * rate) as usize]) > 0.3);
+
+        let stepped = render(&slide_pattern(60.0, false, SINE)).unwrap();
+        let jump = pitch(&stepped.channels[0], 0.505, 0.55);
+        assert!((jump - 261.6).abs() < 25.0, "without a slide it jumps: {jump}");
+    }
+
+    #[test]
+    fn slides_only_apply_to_the_synth() {
+        let synth = r#"{"kind": "synth", "voice": "piano"}"#;
+        let with = render(&slide_pattern(60.0, true, synth)).unwrap();
+        let without = render(&slide_pattern(60.0, false, synth)).unwrap();
+        assert_eq!(with.channels, without.channels);
+    }
+
+    #[test]
+    fn a_slide_on_the_first_step_just_plays() {
+        let mut p = slide_pattern(60.0, false, SINE);
+        p.rows[0].slides = vec![true];
+        let audio = render(&p).unwrap();
+        assert!(peak(&audio.channels[0][..2_000]) > 0.1);
     }
 
     #[test]

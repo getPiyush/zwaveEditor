@@ -3472,3 +3472,30 @@ button:disabled {
 .fx__hint--lead {
   margin-bottom: 2px;
 }
+
+/* Slides: a slid step is joined to the one before by a bar through the gap. */
+.pattern__steps .pattern__step--slide {
+  position: relative;
+  overflow: visible;
+  border-left-color: transparent;
+  border-top-left-radius: 0;
+  border-bottom-left-radius: 0;
+}
+
+.pattern__steps .pattern__step--slide::before {
+  content: "";
+  position: absolute;
+  left: -7px;
+  top: 50%;
+  width: 8px;
+  height: 4px;
+  margin-top: -2px;
+  border-radius: 2px;
+  background: #f5cd8c;
+  pointer-events: none;
+}
+
+.pattern__steps--inert {
+  opacity: 0.35;
+  pointer-events: none;
+}

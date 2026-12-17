@@ -98,6 +98,7 @@ export function SynthPatchEditor({ patch, onChange }: Props) {
         {slider("Sustain", patch.sustain, percent(patch.sustain), 0, 1, 0.01, (sustain) => set({ sustain }), "The level held while the note is down. 0 makes every note a pluck.")}
         {slider("Release", patch.release, time(patch.release), 0, 4, 0.001, (release) => set({ release }), "How long each note fades after it is let go.")}
         {slider("Length", patch.length, steps(patch.length), 0.25, 32, 0.25, (length) => set({ length }), "How long each note is held, in sixteenth steps.")}
+        {slider("Glide", patch.glide ?? 0.08, time(patch.glide ?? 0.08), 0.005, 1, 0.005, (glide) => set({ glide }), "How long a slid step takes to bend into its note. Mark steps to slide with Slide mode in the toolbar.")}
       </div>
 
       <div className="synth__presets">

@@ -30,6 +30,12 @@ stepNotes?: Array<number | null>,
  */
 velocities?: Array<number | null>, 
 /**
+ * Steps that slide in from the note before rather than starting a new
+ * one: the note is held and its pitch bends over the patch's glide.
+ * Only the EDM synth slides; other sounds play these steps as usual.
+ */
+slides?: Array<boolean>, 
+/**
  * Each hit cuts the previous one off, like a single 808 or an open hat.
  */
 choke: boolean, muted: boolean, };

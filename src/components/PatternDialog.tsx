@@ -29,6 +29,7 @@ import {
 } from "../lib/beat";
 import { presetOf, SYNTH_PRESETS, synthPreset } from "../lib/synthPatch";
 import { accentBeats, flatten, humanize, quantizeVelocity, velocityAt, withVelocity } from "../lib/velocity";
+import { canSlide, hasNoteBefore, slideAt, slideChanges, withSlide } from "../lib/slides";
 import { moveItem, useReorder } from "../lib/useReorder";
 import type { Pattern, PatternRow, RecordedSample, SynthVoice } from "../types";
 import { RecordingDialog } from "./RecordingDialog";
@@ -82,8 +83,10 @@ export function PatternDialog({ initial, bpm, title, isUpdate, note, onCommit, o
   const [recordFor, setRecordFor] = useState<string | null>(null);
   // The synth row whose settings are open under it.
   const [synthOpen, setSynthOpen] = useState<string | null>(null);
-  // What a press on a step does: light it, or set how hard it is hit.
-  const [editing, setEditing] = useState<"steps" | "velocity">("steps");
+  // What a press on a step does: light it, set how hard it is hit, or mark it to slide.
+  const [editing, setEditing] = useState<"steps" | "velocity" | "slide">("steps");
+  // While a drag marks slides, the row it started on and whether it turns them on.
+  const slidePaint = useRef<{ row: string; on: boolean } | null>(null);
   // While a drag sets velocities, the row it started on.
   const velocityRow = useRef<string | null>(null);
   // Whether the chord and arpeggio panel is open.
@@ -99,6 +102,7 @@ export function PatternDialog({ initial, bpm, title, isUpdate, note, onCommit, o
     const stop = () => {
       paint.current = null;
       velocityRow.current = null;
+      slidePaint.current = null;
     };
     window.addEventListener("pointerup", stop);
     return () => window.removeEventListener("pointerup", stop);
@@ -145,8 +149,12 @@ export function PatternDialog({ initial, bpm, title, isUpdate, note, onCommit, o
         if (row.steps[index] === value && sameNote) return row;
         const steps = [...row.steps];
         steps[index] = value;
-        // A step lit afresh starts at full strength.
-        const fresh = value && !row.steps[index] && row.velocities ? withVelocity(row, index, null) : {};
+        // A step lit afresh starts at full strength and plays its own note; one
+        // turned off forgets its slide.
+        const fresh = {
+          ...(value && !row.steps[index] && row.velocities ? withVelocity(row, index, null) : {}),
+          ...(row.steps[index] !== value && slideAt(row, index) ? withSlide(row, index, false) : {}),
+        };
         if (!tuned) return { ...row, steps, ...fresh };
         const stepNotes = row.steps.map((_, i) => row.stepNotes?.[i] ?? null);
         stepNotes[index] = note;
@@ -174,6 +182,23 @@ export function PatternDialog({ initial, bpm, title, isUpdate, note, onCommit, o
               })()
             : {};
         return { ...lit, ...notes, ...withVelocity(lit, index, v) };
+      }),
+    }));
+  }, []);
+
+  /** Marks a step to slide in from the note before, lighting it if it was off. */
+  const setSlide = useCallback((id: string, index: number, on: boolean) => {
+    setPattern((current) => ({
+      ...current,
+      rows: current.rows.map((row) => {
+        if (row.id !== id || !canSlide(row)) return row;
+        if (slideAt(row, index) === on && (row.steps[index] || !on)) return row;
+        if (row.steps[index] || !on) return { ...row, ...withSlide(row, index, on) };
+        const steps = row.steps.map((lit, i) => lit || i === index);
+        const stepNotes = row.steps.map((_, i) => row.stepNotes?.[i] ?? null);
+        stepNotes[index] = row.note;
+        const lit = { ...row, steps, stepNotes };
+        return { ...lit, ...withSlide(lit, index, true) };
       }),
     }));
   }, []);
@@ -322,6 +347,7 @@ export function PatternDialog({ initial, bpm, title, isUpdate, note, onCommit, o
         ...row,
         steps: row.steps.map(() => false),
         stepNotes: undefined,
+        slides: undefined,
       })),
     }));
 
@@ -494,7 +520,36 @@ export function PatternDialog({ initial, bpm, title, isUpdate, note, onCommit, o
             >
               Velocity
             </button>
+            <button
+              type="button"
+              className={`btn btn--small${editing === "slide" ? " pattern__mode--on" : ""}`}
+              onClick={() => setEditing("slide")}
+              aria-pressed={editing === "slide"}
+              title="Click steps on synth (EDM) rows to slide into them from the note before: the note is held and bends to the new pitch, like a 303 acid line"
+            >
+              Slide
+            </button>
           </div>
+          {editing === "slide" && (
+            <>
+              <button
+                type="button"
+                className="btn btn--small"
+                onClick={() => shapeVelocities((row) => (canSlide(row) ? slideChanges(row) : {}))}
+                title="On every synth row, slide wherever the note changes from one lit step to the next"
+              >
+                Slide note changes
+              </button>
+              <button
+                type="button"
+                className="btn btn--small"
+                onClick={() => shapeVelocities(() => ({ slides: undefined }))}
+                title="Every step plays its own note again"
+              >
+                Clear slides
+              </button>
+            </>
+          )}
           {editing === "velocity" && (
             <>
               <button
@@ -715,7 +770,10 @@ export function PatternDialog({ initial, bpm, title, isUpdate, note, onCommit, o
                   </button>
                 </div>
 
-                <div className="pattern__steps">
+                <div
+                  className={`pattern__steps${editing === "slide" && !canSlide(row) ? " pattern__steps--inert" : ""}`}
+                  title={editing === "slide" && !canSlide(row) ? "Only synth (EDM) rows can slide" : undefined}
+                >
                   {bars(row).map((bar) => (
                     <div key={bar} className="pattern__bar">
                       {longestRow > 1 && (
@@ -728,13 +786,16 @@ export function PatternDialog({ initial, bpm, title, isUpdate, note, onCommit, o
                         const tuned = rowIsTuned(row);
                         const note = stepNote(row, index);
                         const melodic = on && tuned;
+                        const slid = on && canSlide(row) && slideAt(row, index);
                         return (
                           <button
                             key={index}
                             type="button"
                             className={`pattern__step${on ? " pattern__step--on" : ""}${
                               offset % 4 === 0 ? " pattern__step--beat" : ""
-                            }${editing === "velocity" ? " pattern__step--velocity" : ""}`}
+                            }${editing === "velocity" ? " pattern__step--velocity" : ""}${
+                              slid ? " pattern__step--slide" : ""
+                            }`}
                             style={
                               on
                                 ? ({ ["--velocity" as string]: velocityAt(row, index) } as React.CSSProperties)
@@ -753,6 +814,13 @@ export function PatternDialog({ initial, bpm, title, isUpdate, note, onCommit, o
                                 setVelocity(row.id, index, velocityFromPointer(event));
                                 return;
                               }
+                              if (editing === "slide") {
+                                if (!canSlide(row)) return;
+                                const turnOn = !slid;
+                                slidePaint.current = { row: row.id, on: turnOn };
+                                setSlide(row.id, index, turnOn);
+                                return;
+                              }
                               // A lit step on another note takes the brush note
                               // instead of switching off.
                               const value = melodic && note !== row.note ? true : !on;
@@ -761,6 +829,10 @@ export function PatternDialog({ initial, bpm, title, isUpdate, note, onCommit, o
                             }}
                             onPointerEnter={() => {
                               if (paint.current !== null) setStep(row.id, index, paint.current);
+                              // A slide drag marks lit steps on its own row.
+                              if (slidePaint.current?.row === row.id && on) {
+                                setSlide(row.id, index, slidePaint.current.on);
+                              }
                             }}
                             onPointerMove={(event) => {
                               // A velocity drag sets each lit step it crosses on its own row.
@@ -777,13 +849,15 @@ export function PatternDialog({ initial, bpm, title, isUpdate, note, onCommit, o
                             title={
                               editing === "velocity" && on
                                 ? `Velocity ${Math.round(velocityAt(row, index) * 100)}% · drag up or down`
-                                : melodic
+                                : slid
+                                  ? `Slides in${hasNoteBefore(row, index) ? "" : " from the row's last note as it loops round (the very first time, it just plays)"} · ${noteName(note)}`
+                                  : melodic
                                   ? `${noteName(note)} · scroll or ↑/↓ to change`
                                   : undefined
                             }
                             aria-label={`${rowBars(row) > 1 ? `Bar ${bar + 1}, step ${offset + 1}` : `Step ${index + 1}`}${
                               melodic ? `, ${noteName(note)}` : ""
-                            }`}
+                            }${slid ? ", slides in" : ""}`}
                             aria-pressed={on}
                           >
                             {melodic ? noteName(note) : null}

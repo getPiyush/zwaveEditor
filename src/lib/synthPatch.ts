@@ -27,6 +27,7 @@ const BASE: SynthPatch = {
   cutoff: 18000,
   resonance: 0,
   envAmount: 0,
+  glide: 0.08,
 };
 
 const preset = (
@@ -77,7 +78,7 @@ export const SYNTH_PRESETS: SynthPreset[] = [
   preset(
     "acid",
     "Acid bass",
-    { attack: 0.002, decay: 0.2, sustain: 0.2, release: 0.05, length: 1, cutoff: 300, resonance: 0.8, envAmount: 0.7 },
+    { attack: 0.002, decay: 0.2, sustain: 0.2, release: 0.05, length: 1, cutoff: 300, resonance: 0.8, envAmount: 0.7, glide: 0.06 },
     { note: 48, gain: 0.45, choke: true, range: [28, 64] },
   ),
   preset(

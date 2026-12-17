@@ -5,6 +5,10 @@
 //! number of sixteenth steps, then released, so pads sustain and plucks snap.
 //!
 //! Oscillators are band-limited with polyBLEP, so high leads don't alias.
+//!
+//! A note can slide into the next without starting again (see
+//! `render_phrase`): the envelope carries on and the pitch bends over the
+//! patch's glide time, as on a 303 acid line or a gliding bass.
 
 use std::f32::consts::TAU;
 
@@ -76,7 +80,18 @@ pub struct Patch {
     /// How far the envelope opens the filter, 0 to 1 (up to six octaves).
     #[serde(default)]
     pub env_amount: f32,
+    /// Seconds a slide takes to reach its note.
+    #[serde(default = "glide")]
+    #[cfg_attr(test, ts(optional, as = "Option<f32>"))]
+    pub glide: f32,
 }
+
+fn glide() -> f32 {
+    0.08
+}
+
+/// The longest glide offered, in seconds.
+pub const MAX_GLIDE: f32 = 1.0;
 
 fn one() -> u32 {
     1
@@ -125,6 +140,7 @@ impl Patch {
             cutoff: finite(self.cutoff, 40.0, 20_000.0, 18_000.0),
             resonance: finite(self.resonance, 0.0, 1.0, 0.0),
             env_amount: finite(self.env_amount, 0.0, 1.0, 0.0),
+            glide: finite(self.glide, 0.005, MAX_GLIDE, 0.08),
         }
     }
 }
@@ -205,11 +221,55 @@ fn filter_coefficient(cutoff: f32, rate: f32) -> f32 {
 /// Renders one note of `patch`: `note` is a MIDI note number, and `step` the
 /// length of a sixteenth step in seconds. Returns left and right.
 pub fn render(patch: &Patch, note: f32, step: f64, rate: u32) -> (Vec<f32>, Vec<f32>) {
+    render_phrase(patch, &[(0.0, note)], step, rate)
+}
+
+/// Where a phrase's pitch is, frame by frame: on its first note, then
+/// bending to each next one over the glide time as its moment comes.
+struct Glide<'a> {
+    notes: &'a [(f32, f32)],
+    next: usize,
+    from: f32,
+    to: f32,
+    since: f32,
+    time: f32,
+}
+
+impl<'a> Glide<'a> {
+    fn new(notes: &'a [(f32, f32)], time: f32) -> Self {
+        let first = notes.first().map(|n| n.1).unwrap_or(60.0);
+        Self { notes, next: 1, from: first, to: first, since: 0.0, time }
+    }
+
+    /// The pitch, as a MIDI note, at `t` seconds into the phrase.
+    fn at(&mut self, t: f32) -> f32 {
+        while self.next < self.notes.len() && t >= self.notes[self.next].0 {
+            // Starts from wherever the last slide had got to.
+            self.from = self.current(self.notes[self.next].0);
+            self.to = self.notes[self.next].1;
+            self.since = self.notes[self.next].0;
+            self.next += 1;
+        }
+        self.current(t)
+    }
+
+    fn current(&self, t: f32) -> f32 {
+        let x = ((t - self.since) / self.time.max(1e-4)).clamp(0.0, 1.0);
+        self.from + (self.to - self.from) * x
+    }
+}
+
+/// Renders a note that slides into others without starting again: `notes`
+/// are (seconds in, MIDI note), the first at 0. The envelope starts once and
+/// is held until the last note's own length is up.
+pub fn render_phrase(patch: &Patch, notes: &[(f32, f32)], step: f64, rate: u32) -> (Vec<f32>, Vec<f32>) {
     let patch = patch.sanitized();
     let rate_f = rate.max(8_000) as f32;
-    let freq = 440.0 * 2f32.powf((note - 69.0) / 12.0);
-    let held = (patch.length as f64 * step) as f32;
-    let seconds = (held + patch.release).min(MAX_NOTE_SECONDS).max(0.01);
+    let last = notes.last().map(|n| n.0.max(0.0)).unwrap_or(0.0);
+    let held = last + (patch.length as f64 * step) as f32;
+    let mut glide = Glide::new(notes, patch.glide);
+    let mut freq;
+    let seconds = (held + patch.release).min(MAX_NOTE_SECONDS.max(last + 1.0)).max(0.01);
     let frames = (seconds * rate_f).round() as usize;
 
     // Spread the stack evenly across the detune and across the stereo field;
@@ -243,6 +303,7 @@ pub fn render(patch: &Patch, note: f32, step: f64, rate: u32) -> (Vec<f32>, Vec<
     for i in 0..frames {
         let t = i as f32 / rate_f;
         let env = envelope(&patch, t, held);
+        freq = 440.0 * 2f32.powf((glide.at(t) - 69.0) / 12.0);
 
         let mut l = 0.0f32;
         let mut r = 0.0f32;
@@ -315,6 +376,7 @@ mod tests {
             cutoff: 18_000.0,
             resonance: 0.0,
             env_amount: 0.0,
+            glide: 0.08,
         }
     }
 
@@ -425,5 +487,32 @@ mod tests {
         assert_eq!(tame.cutoff, 18_000.0);
         let (left, _) = render(&wild, 60.0, STEP, RATE);
         assert!(left.iter().all(|s| s.is_finite()));
+    }
+
+    #[test]
+    fn a_phrase_holds_one_envelope_and_glides_between_its_notes() {
+        let mut sine = patch(Wave::Sine);
+        sine.decay = 0.0;
+        sine.sustain = 1.0;
+        sine.release = 0.01;
+        sine.length = 1.0;
+        sine.glide = 0.05;
+        let (left, _) = render_phrase(&sine, &[(0.0, 57.0), (0.25, 69.0)], STEP, RATE);
+        let rate = RATE as usize;
+        // Held until the last note's length is up: 0.25 s + one step.
+        let seconds = left.len() as f64 / RATE as f64;
+        assert!(seconds > 0.37 && seconds < 0.4, "{seconds} s long");
+        let freq = |from: f64, to: f64| {
+            crossings(&left[(from * rate as f64) as usize..(to * rate as f64) as usize]) as f64 / (to - from)
+        };
+        assert!((freq(0.05, 0.24) - 220.0).abs() < 8.0);
+        assert!((freq(0.31, 0.37) - 440.0).abs() < 20.0);
+    }
+
+    #[test]
+    fn glide_defaults_for_older_patches() {
+        let old: Patch = serde_json::from_str(r#"{"wave": "saw"}"#).unwrap();
+        assert_eq!(old.glide, 0.08);
+        assert_eq!(Patch { glide: 9.0, ..old }.sanitized().glide, MAX_GLIDE);
     }
 }

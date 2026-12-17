@@ -49,4 +49,8 @@ resonance: number,
 /**
  * How far the envelope opens the filter, 0 to 1 (up to six octaves).
  */
-envAmount: number, };
+envAmount: number, 
+/**
+ * Seconds a slide takes to reach its note.
+ */
+glide?: number, };
