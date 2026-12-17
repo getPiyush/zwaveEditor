@@ -228,14 +228,17 @@ export function longestRowBars(pattern: Pattern): number {
  * Makes a row `bars` long. Growing it repeats what is there, so the new bars
  * start as copies to change; shrinking it drops the bars past the end.
  */
-export function resizeRow(row: PatternRow, bars: number): Pick<PatternRow, "steps" | "stepNotes"> {
+export function resizeRow(row: PatternRow, bars: number): Pick<PatternRow, "steps" | "stepNotes" | "velocities"> {
   const length = bars * STEPS_PER_BAR;
   const from = row.steps.length || 1;
   const steps = Array.from({ length }, (_, i) => row.steps[i % from] ?? false);
   const stepNotes = row.stepNotes
     ? Array.from({ length }, (_, i) => row.stepNotes?.[i % from] ?? null)
     : undefined;
-  return { steps, stepNotes };
+  const velocities = row.velocities
+    ? Array.from({ length }, (_, i) => row.velocities?.[i % from] ?? null)
+    : undefined;
+  return { steps, stepNotes, velocities };
 }
 
 /**

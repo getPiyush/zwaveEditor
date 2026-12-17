@@ -3286,3 +3286,35 @@ button:disabled {
   opacity: 0.45;
   pointer-events: none;
 }
+
+/* Velocity: a lit step's strength shows as its brightness, and in Velocity
+   mode as a bar filling it from the bottom. */
+.pattern__steps .pattern__step--on {
+  opacity: calc(0.4 + 0.6 * var(--velocity, 1));
+}
+
+.pattern__steps .pattern__step--velocity {
+  cursor: ns-resize;
+}
+
+.pattern__steps .pattern__step--velocity.pattern__step--on {
+  opacity: 1;
+  color: transparent;
+  background: linear-gradient(
+    to top,
+    #e8a33d calc(var(--velocity, 1) * 100%),
+    rgba(232, 163, 61, 0.15) calc(var(--velocity, 1) * 100%)
+  );
+}
+
+.pattern__mode {
+  display: inline-flex;
+  gap: 2px;
+  margin-left: 6px;
+}
+
+.pattern__mode--on {
+  background: var(--accent);
+  border-color: var(--accent);
+  color: #fff;
+}

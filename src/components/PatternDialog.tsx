@@ -28,6 +28,7 @@ import {
   voiceInfo,
 } from "../lib/beat";
 import { presetOf, SYNTH_PRESETS, synthPreset } from "../lib/synthPatch";
+import { accentBeats, flatten, humanize, quantizeVelocity, velocityAt, withVelocity } from "../lib/velocity";
 import { moveItem, useReorder } from "../lib/useReorder";
 import type { Pattern, PatternRow, RecordedSample, SynthVoice } from "../types";
 import { RecordingDialog } from "./RecordingDialog";
@@ -80,6 +81,10 @@ export function PatternDialog({ initial, bpm, title, isUpdate, note, onCommit, o
   const [recordFor, setRecordFor] = useState<string | null>(null);
   // The synth row whose settings are open under it.
   const [synthOpen, setSynthOpen] = useState<string | null>(null);
+  // What a press on a step does: light it, or set how hard it is hit.
+  const [editing, setEditing] = useState<"steps" | "velocity">("steps");
+  // While a drag sets velocities, the row it started on.
+  const velocityRow = useRef<string | null>(null);
 
   // While a drag paints across steps, every cell it enters takes this value.
   const paint = useRef<boolean | null>(null);
@@ -88,7 +93,10 @@ export function PatternDialog({ initial, bpm, title, isUpdate, note, onCommit, o
   const pressedBackdrop = useRef(false);
 
   useEffect(() => {
-    const stop = () => (paint.current = null);
+    const stop = () => {
+      paint.current = null;
+      velocityRow.current = null;
+    };
     window.addEventListener("pointerup", stop);
     return () => window.removeEventListener("pointerup", stop);
   }, []);
@@ -134,13 +142,48 @@ export function PatternDialog({ initial, bpm, title, isUpdate, note, onCommit, o
         if (row.steps[index] === value && sameNote) return row;
         const steps = [...row.steps];
         steps[index] = value;
-        if (!tuned) return { ...row, steps };
+        // A step lit afresh starts at full strength.
+        const fresh = value && !row.steps[index] && row.velocities ? withVelocity(row, index, null) : {};
+        if (!tuned) return { ...row, steps, ...fresh };
         const stepNotes = row.steps.map((_, i) => row.stepNotes?.[i] ?? null);
         stepNotes[index] = note;
-        return { ...row, steps, stepNotes };
+        return { ...row, steps, stepNotes, ...fresh };
       }),
     }));
   }, []);
+
+  /** Sets how hard a step is hit, lighting it if it was off. */
+  const setVelocity = useCallback((id: string, index: number, value: number) => {
+    setPattern((current) => ({
+      ...current,
+      rows: current.rows.map((row) => {
+        if (row.id !== id) return row;
+        const v = quantizeVelocity(value);
+        if (row.steps[index] && velocityAt(row, index) === v) return row;
+        const steps = row.steps[index] ? row.steps : row.steps.map((on, i) => on || i === index);
+        const lit = { ...row, steps };
+        const notes =
+          !row.steps[index] && rowIsTuned(row)
+            ? (() => {
+                const stepNotes = row.steps.map((_, i) => row.stepNotes?.[i] ?? null);
+                stepNotes[index] = row.note;
+                return { stepNotes };
+              })()
+            : {};
+        return { ...lit, ...notes, ...withVelocity(lit, index, v) };
+      }),
+    }));
+  }, []);
+
+  /** A velocity from where the pointer is on a step: top is full, bottom is soft. */
+  const velocityFromPointer = (event: React.PointerEvent<HTMLElement>) => {
+    const rect = event.currentTarget.getBoundingClientRect();
+    return 1 - (event.clientY - rect.top) / Math.max(rect.height, 1);
+  };
+
+  /** Applies a velocity tool to every row. */
+  const shapeVelocities = (tool: (row: PatternRow) => Partial<PatternRow>) =>
+    setPattern((current) => ({ ...current, rows: current.rows.map((row) => ({ ...row, ...tool(row) })) }));
 
   /** Moves one step's note by `semitones`, within the row's range. */
   const nudgeStep = useCallback((id: string, index: number, semitones: number) => {
@@ -410,6 +453,55 @@ export function PatternDialog({ initial, bpm, title, isUpdate, note, onCommit, o
           <button type="button" className="btn btn--small" onClick={clearAll}>
             Clear
           </button>
+
+          <div className="pattern__mode" role="radiogroup" aria-label="What a click on a step does">
+            <button
+              type="button"
+              className={`btn btn--small${editing === "steps" ? " pattern__mode--on" : ""}`}
+              onClick={() => setEditing("steps")}
+              aria-pressed={editing === "steps"}
+              title="Click steps to turn them on and off"
+            >
+              Steps
+            </button>
+            <button
+              type="button"
+              className={`btn btn--small${editing === "velocity" ? " pattern__mode--on" : ""}`}
+              onClick={() => setEditing("velocity")}
+              aria-pressed={editing === "velocity"}
+              title="Click or drag up and down on a step to set how hard it is hit: accents and ghost notes"
+            >
+              Velocity
+            </button>
+          </div>
+          {editing === "velocity" && (
+            <>
+              <button
+                type="button"
+                className="btn btn--small"
+                onClick={() => shapeVelocities((row) => accentBeats(row))}
+                title="Steps on the beat at full strength, the ones between softer"
+              >
+                Accent beats
+              </button>
+              <button
+                type="button"
+                className="btn btn--small"
+                onClick={() => shapeVelocities((row) => humanize(row))}
+                title="Vary every hit a little, as a player would"
+              >
+                Humanize
+              </button>
+              <button
+                type="button"
+                className="btn btn--small"
+                onClick={() => shapeVelocities(() => flatten())}
+                title="Every step back to full strength"
+              >
+                Reset
+              </button>
+            </>
+          )}
         </div>
 
         {longestPlaying < longestRow &&
@@ -613,7 +705,12 @@ export function PatternDialog({ initial, bpm, title, isUpdate, note, onCommit, o
                             type="button"
                             className={`pattern__step${on ? " pattern__step--on" : ""}${
                               offset % 4 === 0 ? " pattern__step--beat" : ""
-                            }`}
+                            }${editing === "velocity" ? " pattern__step--velocity" : ""}`}
+                            style={
+                              on
+                                ? ({ ["--velocity" as string]: velocityAt(row, index) } as React.CSSProperties)
+                                : undefined
+                            }
                             data-nudge={melodic ? "" : undefined}
                             data-row={row.id}
                             data-step={index}
@@ -622,6 +719,11 @@ export function PatternDialog({ initial, bpm, title, isUpdate, note, onCommit, o
                               // Touch pointers capture themselves; release so the
                               // drag can paint the neighbouring steps.
                               event.currentTarget.releasePointerCapture?.(event.pointerId);
+                              if (editing === "velocity") {
+                                velocityRow.current = row.id;
+                                setVelocity(row.id, index, velocityFromPointer(event));
+                                return;
+                              }
                               // A lit step on another note takes the brush note
                               // instead of switching off.
                               const value = melodic && note !== row.note ? true : !on;
@@ -631,6 +733,11 @@ export function PatternDialog({ initial, bpm, title, isUpdate, note, onCommit, o
                             onPointerEnter={() => {
                               if (paint.current !== null) setStep(row.id, index, paint.current);
                             }}
+                            onPointerMove={(event) => {
+                              // A velocity drag sets each lit step it crosses on its own row.
+                              if (velocityRow.current !== row.id || !on) return;
+                              setVelocity(row.id, index, velocityFromPointer(event));
+                            }}
                             onKeyDown={(event) => {
                               if (!melodic) return;
                               if (event.key === "ArrowUp" || event.key === "ArrowDown") {
@@ -638,7 +745,13 @@ export function PatternDialog({ initial, bpm, title, isUpdate, note, onCommit, o
                                 nudgeStep(row.id, index, event.key === "ArrowUp" ? 1 : -1);
                               }
                             }}
-                            title={melodic ? `${noteName(note)} · scroll or ↑/↓ to change` : undefined}
+                            title={
+                              editing === "velocity" && on
+                                ? `Velocity ${Math.round(velocityAt(row, index) * 100)}% · drag up or down`
+                                : melodic
+                                  ? `${noteName(note)} · scroll or ↑/↓ to change`
+                                  : undefined
+                            }
                             aria-label={`${rowBars(row) > 1 ? `Bar ${bar + 1}, step ${offset + 1}` : `Step ${index + 1}`}${
                               melodic ? `, ${noteName(note)}` : ""
                             }`}

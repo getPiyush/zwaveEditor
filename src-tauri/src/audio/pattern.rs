@@ -83,6 +83,11 @@ pub struct PatternRow {
     #[serde(default)]
     #[cfg_attr(test, ts(as = "Option<Vec<Option<f32>>>", optional))]
     pub step_notes: Vec<Option<f32>>,
+    /// How hard each step is hit, 0 to 1, for accents and ghost notes. A
+    /// missing or null entry is full strength.
+    #[serde(default)]
+    #[cfg_attr(test, ts(as = "Option<Vec<Option<f32>>>", optional))]
+    pub velocities: Vec<Option<f32>>,
     /// Each hit cuts the previous one off, like a single 808 or an open hat.
     #[serde(default)]
     pub choke: bool,
@@ -249,7 +254,7 @@ pub fn render_with(pattern: &Pattern, progress: &Progress) -> Result<DecodedAudi
         // The row loops on its own length, so a one-bar drum row and a
         // four-bar melody run side by side; a row longer than the clip is cut.
         // Gaps start nothing, and each playing section starts the row afresh.
-        let mut starts: Vec<(usize, f32)> = Vec::new();
+        let mut starts: Vec<(usize, f32, f32)> = Vec::new();
         for (step_index, local) in section_steps.iter().enumerate() {
             let Some(local) = local else { continue };
             let index = local % row.steps.len();
@@ -259,22 +264,30 @@ pub fn render_with(pattern: &Pattern, progress: &Progress) -> Result<DecodedAudi
             let swung = if step_index % 2 == 1 { swing * step * 0.5 } else { 0.0 };
             let seconds = step_index as f64 * step + swung;
             let note = row.step_notes.get(index).copied().flatten().unwrap_or(row.note);
-            starts.push((((seconds * rate).round() as usize) % total, note));
+            let velocity = row
+                .velocities
+                .get(index)
+                .copied()
+                .flatten()
+                .filter(|v| v.is_finite())
+                .map(|v| v.clamp(0.0, 1.0))
+                .unwrap_or(1.0);
+            starts.push((((seconds * rate).round() as usize) % total, note, velocity));
         }
-        starts.sort_unstable_by_key(|(start, _)| *start);
-        starts.dedup_by_key(|(start, _)| *start);
+        starts.sort_unstable_by_key(|(start, _, _)| *start);
+        starts.dedup_by_key(|(start, _, _)| *start);
 
         // Each distinct note is rendered (or decoded and repitched) once.
         let mut hits: HashMap<u32, Hit> = HashMap::new();
         let fade = (CHOKE_FADE_SECONDS * rate) as usize;
-        for (k, &(start, note)) in starts.iter().enumerate() {
+        for (k, &(start, note, velocity)) in starts.iter().enumerate() {
             let hit = match hits.entry(note.to_bits()) {
                 std::collections::hash_map::Entry::Occupied(entry) => entry.into_mut(),
                 std::collections::hash_map::Entry::Vacant(entry) => entry.insert(row_hit(row, note, step)?),
             };
             // A choked hit plays until the next onset (wrapping), then fades.
             let limit = if row.choke && starts.len() > 1 {
-                let next = starts.get(k + 1).map(|(s, _)| *s).unwrap_or(starts[0].0 + total);
+                let next = starts.get(k + 1).map(|(s, _, _)| *s).unwrap_or(starts[0].0 + total);
                 (next - start + fade).min(hit.frames())
             } else if row.choke {
                 hit.frames().min(total)
@@ -284,7 +297,7 @@ pub fn render_with(pattern: &Pattern, progress: &Progress) -> Result<DecodedAudi
             let cut_from = if row.choke { limit.saturating_sub(fade) } else { usize::MAX };
 
             for i in 0..limit {
-                let mut level = gain;
+                let mut level = gain * velocity;
                 if i >= cut_from {
                     level *= 1.0 - (i - cut_from) as f32 / fade.max(1) as f32;
                 }
@@ -386,6 +399,7 @@ mod tests {
             pan: 0.0,
             note: 45.0,
             step_notes: Vec::new(),
+            velocities: Vec::new(),
             choke: false,
             muted: false,
         }
@@ -589,6 +603,18 @@ mod tests {
         p.bars = 0;
         assert!(render(&p).is_err());
         assert!(render(&pattern(vec![], 1)).is_err());
+    }
+
+    #[test]
+    fn each_step_hits_as_hard_as_its_velocity() {
+        let mut snare = row(Voice::Snare, &[0, 8]);
+        snare.velocities = vec![Some(1.0), None, None, None, None, None, None, None, Some(0.25)];
+        let audio = render(&pattern(vec![snare], 1)).unwrap();
+        let left = &audio.channels[0];
+        let step = (pattern(vec![], 1).step_seconds() * PATTERN_RATE as f64) as usize;
+        let loud = peak(&left[..step]);
+        let soft = peak(&left[8 * step..9 * step]);
+        assert!((soft / loud - 0.25).abs() < 0.02, "a quarter as loud: {soft} vs {loud}");
     }
 
     #[test]

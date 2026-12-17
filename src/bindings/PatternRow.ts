@@ -25,6 +25,11 @@ note: number,
  */
 stepNotes?: Array<number | null>, 
 /**
+ * How hard each step is hit, 0 to 1, for accents and ghost notes. A
+ * missing or null entry is full strength.
+ */
+velocities?: Array<number | null>, 
+/**
  * Each hit cuts the previous one off, like a single 808 or an open hat.
  */
 choke: boolean, muted: boolean, };
