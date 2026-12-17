@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 
 import { barSeconds, beatSeconds, gridSeconds, snapTime } from "../lib/beat";
+import { formatGap, gapBefore, snapMove, type Span } from "../lib/clipSnap";
 import { formatTime } from "../lib/format";
 import { usePlayhead, type Playhead } from "../lib/playhead";
 import { useReorder } from "../lib/useReorder";
@@ -84,6 +85,8 @@ interface Props {
   beat?: BeatSettings;
   /** Beat mode only: reopens a track made in the pattern editor. */
   onTrackEditPattern?: (clipId: number) => void;
+  /** Beat mode only: places a pattern track's beat once more, after it. */
+  onTrackDuplicateBeat?: (clipId: number) => void;
   /** Beat mode: opens the beat generator with an audio track as the vocal. */
   onTrackGenerateBeat?: (clipId: number) => void;
   /** Opens a stem track to work on the tracks inside it. */
@@ -93,6 +96,17 @@ interface Props {
 
 /** Below this many pixels a drag is treated as a click, not a selection. */
 const DRAG_THRESHOLD = 3;
+/** A dragged track's edge within this many pixels of another's snaps onto it. */
+const MAGNET_PX = 10;
+/** Height of the bar a track is dragged by in beat mode. */
+const GRIP_HEIGHT = 18;
+
+/** A track being dragged along the timeline in beat mode, for the gap readout. */
+interface Moving {
+  clipId: number;
+  gap: number | null;
+  snappedTo: "edge" | "grid" | null;
+}
 
 export function Timeline({
   tracks,
@@ -112,6 +126,7 @@ export function Timeline({
   tuneDrop,
   beat,
   onTrackEditPattern,
+  onTrackDuplicateBeat,
   onTrackGenerateBeat,
   onTrackOpenStem,
   onTrackReorder,
@@ -124,6 +139,7 @@ export function Timeline({
   const [rootWidth, setRootWidth] = useState(0);
   const [rootHeight, setRootHeight] = useState(0);
   const [hoverX, setHoverX] = useState<number | null>(null);
+  const [moving, setMoving] = useState<Moving | null>(null);
 
   const [collapsed, setCollapsed] = useState(loadCollapsed);
   const [headerWidth, setHeaderWidth] = useState(loadHeaderWidth);
@@ -327,16 +343,29 @@ export function Timeline({
     const track = clipId === null ? null : tracks.find((t) => t.clip.id === clipId) ?? null;
     if (track) onActiveTrackChange(track.clip.id);
 
-    // ⌘/Ctrl-drag slides the track along the timeline, changing where it starts.
-    if (track && (event.metaKey || event.ctrlKey)) {
+    // ⌘/Ctrl-drag, or in beat mode a drag on the track's bar, slides the track
+    // along the timeline. In beat mode it snaps to the grid and onto the edges
+    // of other tracks, so beats can sit back to back; Shift places it freely.
+    const onGrip = (event.target as HTMLElement).closest(".track__grip") !== null;
+    if (track && (onGrip || event.metaKey || event.ctrlKey)) {
       const startX = event.clientX;
       // Measured once: the view may refit as the session grows mid-drag.
       const perPixel = secondsPerPixel(viewRef.current, laneWidthRef.current);
+      const others: Span[] = tracks
+        .filter((t) => t.clip.id !== track.clip.id)
+        .map((t) => ({ start: t.offset, end: t.offset + t.clip.durationSecs }));
       const onMove = (move: PointerEvent) => {
-        const offset = Math.max(0, snap(track.offset + (move.clientX - startX) * perPixel));
-        onTrackChange(track.clip.id, { offset });
+        const raw = track.offset + (move.clientX - startX) * perPixel;
+        if (!beat) {
+          onTrackChange(track.clip.id, { offset: Math.max(0, raw) });
+          return;
+        }
+        const placed = snapMove(raw, track.clip.durationSecs, others, beat, MAGNET_PX * perPixel, move.shiftKey);
+        onTrackChange(track.clip.id, { offset: placed.offset });
+        setMoving({ clipId: track.clip.id, gap: gapBefore(placed.offset, others), snappedTo: placed.snappedTo });
       };
       const onUp = () => {
+        setMoving(null);
         element.removeEventListener("pointermove", onMove);
         element.removeEventListener("pointerup", onUp);
       };
@@ -450,6 +479,11 @@ export function Timeline({
                     ? () => onTrackEditPattern(track.clip.id)
                     : undefined
                 }
+                onDuplicateBeat={
+                  onTrackDuplicateBeat && track.patternId
+                    ? () => onTrackDuplicateBeat(track.clip.id)
+                    : undefined
+                }
                 onGenerateBeat={
                   onTrackGenerateBeat && !track.patternId
                     ? () => onTrackGenerateBeat(track.clip.id)
@@ -471,6 +505,16 @@ export function Timeline({
                   colors={colors}
                   dimmed={!track.inMaster || track.muted || (anySoloed && !track.soloed)}
                 />
+                {beat && (
+                  <TrackGrip
+                    track={track}
+                    view={view}
+                    laneWidth={laneWidth}
+                    color={colors.peak}
+                    moving={moving?.clipId === track.clip.id ? moving : null}
+                    bpm={beat.bpm}
+                  />
+                )}
                 {selection?.clipId === track.clip.id && (
                   <div
                     className="track__selection"
@@ -536,6 +580,50 @@ export function Timeline({
         onDoubleClick={resetHeaderWidth}
       />
     </div>
+  );
+}
+
+/**
+ * Beat mode: the bar along the top of a track's clip that drags it along the
+ * timeline. While it moves it shows the gap to the track before it.
+ */
+function TrackGrip({
+  track,
+  view,
+  laneWidth,
+  color,
+  moving,
+  bpm,
+}: {
+  track: Track;
+  view: ViewRange;
+  laneWidth: number;
+  color: string;
+  moving: Moving | null;
+  bpm: number;
+}) {
+  const start = timeToX(track.offset, view, laneWidth);
+  const end = timeToX(track.offset + track.clip.durationSecs, view, laneWidth);
+  const left = Math.max(start, 0);
+  const right = Math.min(end, laneWidth);
+  if (right <= left) return null;
+  const snapped = moving?.snappedTo === "edge" ? " · snapped to beat edge" : moving?.snappedTo === "grid" ? " · on the grid" : "";
+  return (
+    <>
+      <div
+        className={`track__grip${moving ? " track__grip--moving" : ""}`}
+        style={{ left, width: right - left, height: GRIP_HEIGHT, borderColor: color }}
+        title="Drag to move this beat. It snaps to the grid and to other beats; hold Shift to place it freely"
+      >
+        <span className="track__grip-name">{track.clip.name}</span>
+      </div>
+      {moving && (
+        <div className="track__gap" style={{ left: Math.min(Math.max(start, 0), Math.max(0, laneWidth - 180)), top: GRIP_HEIGHT + 4 }}>
+          {moving.gap === null ? "first beat" : `gap ${formatGap(moving.gap, bpm)}`}
+          {snapped}
+        </div>
+      )}
+    </>
   );
 }
 

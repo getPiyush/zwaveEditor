@@ -1,0 +1,42 @@
+import { describe, expect, it } from "vitest";
+
+import { formatGap, gapBefore, snapMove } from "./clipSnap";
+
+const settings = { bpm: 120, snap: "beat" as const, masterGain: 1, limiter: true };
+
+describe("snapping a dragged beat", () => {
+  it("snaps its start to the beat grid away from other tracks", () => {
+    expect(snapMove(1.3, 2, [], settings, 0.1)).toEqual({ offset: 1.5, snappedTo: "grid" });
+  });
+
+  it("pulls its start onto the end of another track", () => {
+    expect(snapMove(4.07, 2, [{ start: 0, end: 4.05 }], settings, 0.1)).toEqual({ offset: 4.05, snappedTo: "edge" });
+  });
+
+  it("pulls its end onto the start of another track", () => {
+    expect(snapMove(5.95, 2, [{ start: 8, end: 10 }], settings, 0.1)).toEqual({ offset: 6, snappedTo: "edge" });
+  });
+
+  it("ignores edges out of reach, and never starts before zero", () => {
+    expect(snapMove(5, 2, [{ start: 0, end: 4 }], settings, 0.1).snappedTo).toBe("grid");
+    expect(snapMove(-1, 2, [], settings, 0.1).offset).toBe(0);
+  });
+
+  it("places it exactly when free", () => {
+    expect(snapMove(1.3, 2, [{ start: 0, end: 1.31 }], settings, 0.1, true)).toEqual({ offset: 1.3, snappedTo: null });
+  });
+});
+
+describe("the gap before a beat", () => {
+  it("measures from the nearest track ending before it", () => {
+    expect(gapBefore(6, [{ start: 0, end: 2 }, { start: 2, end: 4 }, { start: 7, end: 9 }])).toBe(2);
+    expect(gapBefore(1, [{ start: 2, end: 4 }])).toBeNull();
+  });
+
+  it("reads in bars and beats", () => {
+    expect(formatGap(0, 120)).toBe("no gap");
+    expect(formatGap(2, 120)).toBe("1 bar");
+    expect(formatGap(4.5, 120)).toBe("2 bars 1 beat");
+    expect(formatGap(0.75, 120)).toBe("1.5 beats");
+  });
+});

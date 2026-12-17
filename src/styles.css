@@ -2927,3 +2927,49 @@ button:disabled {
     opacity: 0.5;
   }
 }
+
+/* Beat mode: the bar a track is dragged by, along the top of its clip. */
+.track__grip {
+  position: absolute;
+  top: 0;
+  display: flex;
+  align-items: center;
+  padding: 0 6px;
+  box-sizing: border-box;
+  background: rgba(255, 255, 255, 0.07);
+  border-top: 2px solid;
+  cursor: grab;
+  overflow: hidden;
+  z-index: 1;
+}
+
+.track__grip:hover {
+  background: rgba(255, 255, 255, 0.13);
+}
+
+.track__grip--moving {
+  cursor: grabbing;
+  background: rgba(255, 255, 255, 0.18);
+}
+
+.track__grip-name {
+  font-size: 11px;
+  color: rgba(255, 255, 255, 0.75);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  pointer-events: none;
+}
+
+.track__gap {
+  position: absolute;
+  padding: 2px 8px;
+  border-radius: 4px;
+  background: var(--accent);
+  color: #0b0f16;
+  font-size: 11px;
+  font-weight: 600;
+  white-space: nowrap;
+  pointer-events: none;
+  z-index: 2;
+}

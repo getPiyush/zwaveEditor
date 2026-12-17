@@ -18,6 +18,8 @@ interface Props {
   onRename: (name: string) => void;
   /** Beat mode, for tracks made in the pattern editor. */
   onEditPattern?: () => void;
+  /** Beat mode, for tracks made in the pattern editor: places the beat once more. */
+  onDuplicateBeat?: () => void;
   /** Beat mode, for audio tracks: opens the beat generator on this one as the vocal. */
   onGenerateBeat?: () => void;
   /** For stem tracks: opens the stem to work on the tracks inside it. */
@@ -36,6 +38,7 @@ export function TrackHeader({
   onRemove,
   onRename,
   onEditPattern,
+  onDuplicateBeat,
   onGenerateBeat,
   onOpenStem,
   bpm,
@@ -196,6 +199,17 @@ export function TrackHeader({
             aria-label={`Edit the pattern ${clip.name}`}
           >
             ▦
+          </button>
+        )}
+        {onDuplicateBeat && (
+          <button
+            type="button"
+            className="track__icon track__pattern"
+            onClick={onDuplicateBeat}
+            title="Add this beat again, right after it. Drag its bar in the lane to set the gap"
+            aria-label={`Add ${clip.name} again`}
+          >
+            ⊕
           </button>
         )}
         {onGenerateBeat && (

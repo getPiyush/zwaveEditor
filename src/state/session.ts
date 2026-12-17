@@ -522,6 +522,38 @@ export async function commitPattern(pattern: Pattern, editor: PatternEditor) {
 }
 
 /**
+ * Places the beat a track was made from once more, as a track of its own just
+ * after the last track made from that pattern, so it can be dragged to leave
+ * whatever gap is wanted. It is rendered from the pattern, with the same mix
+ * and effects. Returns the new track's clip id, or null.
+ */
+export async function duplicateBeat(clipId: number): Promise<number | null> {
+  const { tracks, patterns } = get();
+  const source = tracks.find((t) => t.clip.id === clipId);
+  const saved = patterns.find((p) => p.id === source?.patternId);
+  if (!source || !saved) return null;
+  try {
+    const clip = await runJob(`Rendering ${saved.name}`, (job) =>
+      renderPattern(saved.pattern, source.clip.name, job),
+    );
+    const siblings = get().tracks.filter((t) => t.patternId === saved.id);
+    const offset = Math.max(...siblings.map((t) => t.offset + t.clip.durationSecs), 0);
+    const copy: Track = { ...source, clip, soloed: false, offset };
+    commitTracks("Add beat copy", (current) => {
+      const last = Math.max(...current.map((t, i) => (t.patternId === saved.id ? i : -1)));
+      const next = [...current];
+      next.splice(last < 0 ? next.length : last + 1, 0, copy);
+      return next;
+    });
+    set({ error: null });
+    return clip.id;
+  } catch (err) {
+    fail(err);
+    return null;
+  }
+}
+
+/**
  * What an action adding things from elsewhere will put in the session, held
  * back until it is done so it all lands as one undo step.
  */

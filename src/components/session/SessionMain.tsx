@@ -4,6 +4,7 @@ import { deleteTrack, resetArrowSelect, setActiveClipId, setSelection, useEditin
 import {
   browseForFiles,
   changeTrack,
+  duplicateBeat,
   openStem,
   renameTrack,
   reorderTracks,
@@ -18,6 +19,7 @@ import { Timeline } from "../Timeline";
 
 // Stable handlers, so the timeline's props only change when its data does.
 const openStemTrack = (clipId: number) => void openStem(clipId);
+const duplicateBeatTrack = (clipId: number) => void duplicateBeat(clipId);
 const browse = () => void browseForFiles();
 const record = () => show("recording");
 
@@ -76,6 +78,7 @@ export function SessionMain() {
           tuneDrop={tuneDrop}
           beat={beat}
           onTrackEditPattern={beat ? openPatternFor : undefined}
+          onTrackDuplicateBeat={beat ? duplicateBeatTrack : undefined}
           onTrackGenerateBeat={beat ? openBeatGenerator : undefined}
           onTrackOpenStem={mixingStem ? undefined : openStemTrack}
           onTrackReorder={reorderTracks}
