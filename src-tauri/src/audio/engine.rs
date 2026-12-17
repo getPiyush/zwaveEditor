@@ -51,7 +51,7 @@ impl Track {
     /// Where the track ends on the session timeline, in seconds, including
     /// any reverb or echoes ringing on past its last sound.
     pub fn end_secs(&self) -> f64 {
-        let tail = self.fx.map(|fx| fx.tail_secs()).unwrap_or(0.0);
+        let tail = self.fx.as_ref().map(|fx| fx.tail_secs()).unwrap_or(0.0);
         self.offset_secs + self.audio.duration_secs() + tail
     }
 }
@@ -401,7 +401,7 @@ impl Mixer {
                             state.clear();
                             state.epoch = epoch;
                         }
-                        state.process(fx, l, r, position)
+                        state.process(fx, l, r, position, position - track.offset_secs)
                     }
                     _ => (l, r),
                 };
@@ -655,6 +655,7 @@ mod tests {
             duck: 0.0,
             duck_release: 0.5,
             bpm: 0.0,
+            lanes: Vec::new(),
         };
         // A click: 1.0 for one frame, then 9 ms of silence.
         let click = || {
@@ -671,7 +672,7 @@ mod tests {
                 false,
                 0.0,
             )
-            .with_fx(7, Some(echo))
+            .with_fx(7, Some(echo.clone()))
         };
         let mixer = Mixer::default();
         mixer.set_tracks(vec![click()]);

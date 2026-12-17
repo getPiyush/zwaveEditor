@@ -140,9 +140,10 @@ export function TrackFxPanel({ name, fx, bpm, anchor, onChange, onClose }: Props
         <button
           type="button"
           className="btn btn--small"
-          onClick={() => onChange(undefined)}
-          disabled={!fxIsActive(settings)}
-          title="Turn every effect off"
+          // Automation lanes are drawn on the timeline, not here, so they stay.
+          onClick={() => onChange(settings.lanes?.length ? { ...DEFAULT_FX, lanes: settings.lanes } : undefined)}
+          disabled={!fxIsActive({ ...settings, lanes: undefined })}
+          title="Turn every effect off (automation lanes stay)"
         >
           Reset
         </button>

@@ -1,6 +1,9 @@
 // Types the UI and Rust exchange are generated from the Rust structs by ts-rs
 // (src/bindings, refreshed by `cargo test` in src-tauri), so the two sides
 // can't drift. What follows them here is the UI's own.
+import type { AutomationLane } from "./bindings/AutomationLane";
+import type { AutomationParam } from "./bindings/AutomationParam";
+import type { AutomationPoint } from "./bindings/AutomationPoint";
 import type { BeatTrack } from "./bindings/BeatTrack";
 import type { BeatsFile } from "./bindings/BeatsFile";
 import type { BitDepth } from "./bindings/BitDepth";
@@ -37,6 +40,9 @@ import type { VocalPreview } from "./bindings/VocalPreview";
 import type { WorkspaceInfo } from "./bindings/WorkspaceInfo";
 
 export type {
+  AutomationLane,
+  AutomationParam,
+  AutomationPoint,
   BeatTrack,
   BeatsFile,
   BitDepth,

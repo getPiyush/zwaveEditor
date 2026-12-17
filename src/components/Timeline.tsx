@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 
 import { barSeconds, beatSeconds, gridSeconds, snapTime } from "../lib/beat";
+import { AUTOMATION_PARAMS, automatedParams, withLane } from "../lib/automation";
 import { formatGap, gapBefore, gapNeighbours, parseGap, shiftGroup, snapMove, type Span } from "../lib/clipSnap";
 import { formatTime } from "../lib/format";
 import { usePlayhead, type Playhead } from "../lib/playhead";
@@ -16,7 +17,8 @@ import {
   xToTime,
   zoomView,
 } from "../lib/waveform";
-import type { BeatSettings, Selection, Track, TuneDrop, ViewRange } from "../types";
+import type { AutomationParam, BeatSettings, Selection, Track, TuneDrop, ViewRange } from "../types";
+import { AutomationLane } from "./AutomationLane";
 import { TrackHeader } from "./TrackHeader";
 import { TrackWaveform } from "./TrackWaveform";
 
@@ -62,6 +64,8 @@ function loadHeaderWidth(): number {
 }
 const RULER_HEIGHT = 26;
 const TRACK_HEIGHT = 104;
+/** Height of a track's automation lane, when it is shown. */
+const LANE_HEIGHT = 72;
 
 interface Props {
   tracks: Track[];
@@ -150,6 +154,16 @@ export function Timeline({
   const [rootHeight, setRootHeight] = useState(0);
   const [hoverX, setHoverX] = useState<number | null>(null);
   const [moving, setMoving] = useState<Moving | null>(null);
+  // Tracks showing an automation lane, and which setting it shows.
+  const [automation, setAutomation] = useState<Record<number, AutomationParam>>({});
+  const toggleAutomation = (track: Track) =>
+    setAutomation((open) => {
+      const next = { ...open };
+      if (next[track.clip.id]) delete next[track.clip.id];
+      // Open on a setting it already automates, else the low-pass, for builds.
+      else next[track.clip.id] = automatedParams(track.fx)[0] ?? "lowpass";
+      return next;
+    });
 
   const [collapsed, setCollapsed] = useState(loadCollapsed);
   const [headerWidth, setHeaderWidth] = useState(loadHeaderWidth);
@@ -483,13 +497,18 @@ export function Timeline({
       <div className="timeline__tracks" ref={tracksRef}>
         {tracks.map((track, index) => {
           const colors = trackColors(index);
+          const laneParam = automation[track.clip.id];
           return (
             <div
               key={track.clip.id}
               className={`track${track.clip.id === activeClipId ? " track--active" : ""}${reorder.itemClass(
                 index,
               )}`}
-              style={{ height: TRACK_HEIGHT }}
+              style={
+                laneParam
+                  ? { height: TRACK_HEIGHT + LANE_HEIGHT, gridTemplateRows: `${TRACK_HEIGHT}px ${LANE_HEIGHT}px` }
+                  : { height: TRACK_HEIGHT }
+              }
               data-clip-id={track.clip.id}
             >
               <TrackHeader
@@ -522,6 +541,9 @@ export function Timeline({
                     ? () => onTrackOpenStem(track.clip.id)
                     : undefined
                 }
+                onToggleAutomation={() => toggleAutomation(track)}
+                automationOpen={laneParam !== undefined}
+                automated={automatedParams(track.fx).length > 0}
               />
               <div className="track__lane">
                 <TrackWaveform
@@ -589,6 +611,51 @@ export function Timeline({
                   />
                 )}
               </div>
+              {laneParam && (
+                <>
+                  <div className="automation__head" onPointerDown={(event) => event.stopPropagation()}>
+                    {!collapsed && (
+                      <>
+                        <select
+                          value={laneParam}
+                          onChange={(event) =>
+                            setAutomation((open) => ({ ...open, [track.clip.id]: event.target.value as AutomationParam }))
+                          }
+                          aria-label={`Setting to automate on ${track.clip.name}`}
+                          title={AUTOMATION_PARAMS.find((p) => p.param === laneParam)?.hint}
+                        >
+                          {AUTOMATION_PARAMS.map(({ param, label }) => (
+                            <option key={param} value={param}>
+                              {label}
+                              {automatedParams(track.fx).includes(param) ? " •" : ""}
+                            </option>
+                          ))}
+                        </select>
+                        <button
+                          type="button"
+                          className="btn btn--small"
+                          disabled={!automatedParams(track.fx).includes(laneParam)}
+                          onClick={() => onTrackChange(track.clip.id, { fx: withLane(track.fx, laneParam, []) })}
+                          title="Remove every point on this lane"
+                        >
+                          Clear
+                        </button>
+                        <span className="automation__hint">Click to add · drag · double-click to remove</span>
+                      </>
+                    )}
+                  </div>
+                  <AutomationLane
+                    track={track}
+                    param={laneParam}
+                    view={view}
+                    width={laneWidth}
+                    height={LANE_HEIGHT - 1}
+                    color={colors.peak}
+                    beat={beat}
+                    onChange={(fx) => onTrackChange(track.clip.id, { fx })}
+                  />
+                </>
+              )}
             </div>
           );
         })}

@@ -24,6 +24,11 @@ interface Props {
   onGenerateBeat?: () => void;
   /** For stem tracks: opens the stem to work on the tracks inside it. */
   onOpenStem?: () => void;
+  /** Shows or hides the track's automation lane. */
+  onToggleAutomation?: () => void;
+  automationOpen?: boolean;
+  /** Whether the track has any automation, so the button can say so. */
+  automated?: boolean;
   /** Beat mode's tempo, so delay times can land on the grid. */
   bpm?: number;
 }
@@ -41,6 +46,9 @@ export function TrackHeader({
   onDuplicateBeat,
   onGenerateBeat,
   onOpenStem,
+  onToggleAutomation,
+  automationOpen = false,
+  automated = false,
   bpm,
 }: Props) {
   const { clip } = track;
@@ -221,6 +229,20 @@ export function TrackHeader({
             aria-label={`Generate a beat for ${clip.name}`}
           >
             ✦
+          </button>
+        )}
+        {onToggleAutomation && (
+          <button
+            type="button"
+            className={`track__icon track__automation${automated ? " track__automation--set" : ""}${
+              automationOpen ? " track__automation--open" : ""
+            }`}
+            onClick={onToggleAutomation}
+            title={automationOpen ? "Hide automation" : "Automate volume and filters over time"}
+            aria-label={`Automation for ${clip.name}`}
+            aria-pressed={automationOpen}
+          >
+            ∿
           </button>
         )}
         {onOpenStem && (
