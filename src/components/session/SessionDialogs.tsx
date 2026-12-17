@@ -32,6 +32,7 @@ import {
   useDuration,
   useHasUnsavedWork,
   useInsideStem,
+  addTemplate,
   useSession,
 } from "../../state/session";
 import { playhead } from "../../state/transport";
@@ -45,6 +46,8 @@ import { ProjectDialog } from "../ProjectDialog";
 import { RecordingDialog } from "../RecordingDialog";
 import { RepeatDialog } from "../RepeatDialog";
 import { StemDialog } from "../StemDialog";
+import { TemplateDialog } from "../TemplateDialog";
+import { planTemplate } from "../../lib/templates";
 import { TunesPanel } from "../TunesPanel";
 
 /** Every dialog, panel and prompt the session can open. Each renders only while open. */
@@ -57,6 +60,7 @@ export function SessionDialogs() {
       <Recording />
       <AddTrack />
       <MakeStem />
+      <Templates />
       <Repeat />
       <AdjustWave />
       <RecoveryPrompt />
@@ -210,6 +214,21 @@ function MakeStem() {
       defaultName={nextStemName(stems)}
       onMake={makeStem}
       onClose={() => hide("makeStem")}
+    />
+  );
+}
+
+function Templates() {
+  const open = useDialogs((s) => s.templates);
+  const hasTracks = useSession((s) => s.tracks.length > 0);
+  if (!open) return null;
+  return (
+    <TemplateDialog
+      hasTracks={hasTracks}
+      onCreate={async (genre, key) => {
+        await addTemplate(planTemplate(genre, key), genre.label);
+      }}
+      onClose={() => hide("templates")}
     />
   );
 }

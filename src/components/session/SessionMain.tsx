@@ -71,6 +71,7 @@ export function SessionMain() {
         isImporting={importing !== null}
         importingName={importing}
         onNewPattern={beat ? openNewPattern : undefined}
+        onTemplates={beat ? () => show("templates") : undefined}
       />
     );
   }

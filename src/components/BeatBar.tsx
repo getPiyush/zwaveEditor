@@ -12,6 +12,8 @@ interface Props {
   patterns: SavedPattern[];
   onChange: (changes: Partial<BeatSettings>) => void;
   onNewPattern: () => void;
+  /** Opens the genre templates. */
+  onTemplates: () => void;
   onOpenPattern: (id: string) => void;
   /** Opens the stem maker; missing while there are no tracks to make one of. */
   onMakeStem?: () => void;
@@ -26,6 +28,7 @@ export function BeatBar({
   patterns,
   onChange,
   onNewPattern,
+  onTemplates,
   onOpenPattern,
   onMakeStem,
   onAddTransition,
@@ -94,6 +97,14 @@ export function BeatBar({
 
       <button type="button" className="beatbar__new" onClick={onNewPattern}>
         + New pattern
+      </button>
+      <button
+        type="button"
+        className="beatbar__new beatbar__templates"
+        onClick={onTemplates}
+        title="Start a whole song from a genre template: house, techno, trance, dubstep or drum & bass"
+      >
+        ★ Templates
       </button>
 
       {patterns.length > 0 && <span className="beatbar__divider" aria-hidden="true" />}

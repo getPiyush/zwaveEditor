@@ -224,6 +224,7 @@ export function SessionHeader() {
             patterns={patterns}
             onChange={changeBeat}
             onNewPattern={openNewPattern}
+            onTemplates={() => show("templates")}
             onOpenPattern={openSavedPattern}
             onMakeStem={trackCount > 0 && !mixingStem ? () => show("makeStem") : undefined}
             onAddTransition={addTransitionById}

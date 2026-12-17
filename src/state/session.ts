@@ -24,9 +24,10 @@ import {
   transportSeek,
   transportState,
 } from "../lib/api";
-import { floorToBar, newPatternId, samePattern } from "../lib/beat";
+import { barSeconds, floorToBar, newPatternId, samePattern } from "../lib/beat";
 import { setFxTempo } from "../lib/fx";
 import { nextMarkerName } from "../lib/markers";
+import type { TemplatePlan } from "../lib/templates";
 import { transitionStart, type TransitionChoice } from "../lib/transition";
 import { mixKey, newStemId, stemFamily, stemsUsedBy } from "../lib/stem";
 import { moveItem } from "../lib/useReorder";
@@ -712,6 +713,58 @@ export async function addGeneratedBeat(beat: {
   ]);
   if (beat.setTempo) changeBeat({ bpm: beat.pattern.bpm });
   set({ error: null });
+}
+
+// ----- Genre templates -----
+
+/**
+ * Adds a genre template: a track per part, a riser on each build and the
+ * song's section markers, after whatever the session holds, as one undo step.
+ * Moves the session to the template's tempo. Returns how many tracks it added.
+ */
+export async function addTemplate(plan: TemplatePlan, name: string): Promise<number> {
+  const bar = barSeconds(plan.bpm);
+  const end = sessionDuration(get().tracks);
+  // After what is there, on a bar line, so the grid lines up with it.
+  const start = end > 0 ? Math.ceil(end / bar - 1e-6) * bar : 0;
+  const rendered: ClipInfo[] = [];
+  try {
+    const patterns: SavedPattern[] = [];
+    const tracks: Track[] = [];
+    for (const part of plan.parts) {
+      const entry: SavedPattern = { id: newPatternId(), name: `${name} ${part.name}`, pattern: part.pattern };
+      const clip = await runJob(`Rendering ${entry.name}`, (job) =>
+        renderPattern(part.pattern, `${entry.name} · ${plan.bpm} BPM`, job),
+      );
+      rendered.push(clip);
+      patterns.push(entry);
+      tracks.push(newTrack(clip, { offset: start, patternId: entry.id, fx: part.fx }));
+    }
+    for (const riser of plan.transitions) {
+      const clip = await renderTransition(riser.kind, riser.bars, plan.bpm, riser.label);
+      rendered.push(clip);
+      tracks.push(newTrack(clip, { offset: start + riser.bar * bar }));
+    }
+    let count = 0;
+    const markers = plan.markers.map((m) => ({
+      id: `m${Date.now().toString(36)}t${(count += 1)}`,
+      name: m.name,
+      startSecs: start + m.bar * bar,
+    }));
+    commit(`Add ${name} template`, {
+      patterns: [...get().patterns, ...patterns],
+      tracks: [...get().tracks, ...tracks],
+      markers: sortedMarkers([...get().markers, ...markers]),
+    });
+    changeBeat({ bpm: plan.bpm });
+    set({ error: null });
+    return tracks.length;
+  } catch (err) {
+    // Nothing was added, so the clips made so far go.
+    rendered.forEach((clip) => void closeClip(clip.id).catch(() => {}));
+    fail(err);
+    return 0;
+  }
 }
 
 // ----- Stems -----
