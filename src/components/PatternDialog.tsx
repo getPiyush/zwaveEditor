@@ -32,6 +32,7 @@ import { accentBeats, flatten, humanize, quantizeVelocity, velocityAt, withVeloc
 import { moveItem, useReorder } from "../lib/useReorder";
 import type { Pattern, PatternRow, RecordedSample, SynthVoice } from "../types";
 import { RecordingDialog } from "./RecordingDialog";
+import { ChordTool } from "./ChordTool";
 import { SynthPatchEditor } from "./SynthPatchEditor";
 
 interface Props {
@@ -85,6 +86,8 @@ export function PatternDialog({ initial, bpm, title, isUpdate, note, onCommit, o
   const [editing, setEditing] = useState<"steps" | "velocity">("steps");
   // While a drag sets velocities, the row it started on.
   const velocityRow = useRef<string | null>(null);
+  // Whether the chord and arpeggio panel is open.
+  const [chordsOpen, setChordsOpen] = useState(false);
 
   // While a drag paints across steps, every cell it enters takes this value.
   const paint = useRef<boolean | null>(null);
@@ -301,6 +304,14 @@ export function PatternDialog({ initial, bpm, title, isUpdate, note, onCommit, o
   const addRow = () =>
     setPattern((current) => ({ ...current, rows: [...current.rows, synthRow("piano")] }));
 
+  /** Adds the chord tool's rows, growing the pattern to hear all of them. */
+  const addChordRows = (rows: PatternRow[], rowsBars: number) =>
+    setPattern((current) => ({
+      ...current,
+      bars: current.sections?.length ? current.bars : Math.min(MAX_BARS, Math.max(current.bars, rowsBars)),
+      rows: [...current.rows, ...rows].slice(0, MAX_ROWS),
+    }));
+
   const removeRow = (id: string) =>
     setPattern((current) => ({ ...current, rows: current.rows.filter((row) => row.id !== id) }));
 
@@ -454,6 +465,16 @@ export function PatternDialog({ initial, bpm, title, isUpdate, note, onCommit, o
             Clear
           </button>
 
+          <button
+            type="button"
+            className={`btn btn--small${chordsOpen ? " pattern__mode--on" : ""}`}
+            onClick={() => setChordsOpen((open) => !open)}
+            aria-pressed={chordsOpen}
+            title="Write a chord progression or an arpeggio into the pattern"
+          >
+            ♫ Chords
+          </button>
+
           <div className="pattern__mode" role="radiogroup" aria-label="What a click on a step does">
             <button
               type="button"
@@ -523,6 +544,14 @@ export function PatternDialog({ initial, bpm, title, isUpdate, note, onCommit, o
             </p>
           ))}
         {error && <p className="modal__error pattern__error">{error}</p>}
+
+        {chordsOpen && (
+          <ChordTool
+            room={MAX_ROWS - pattern.rows.length}
+            onAdd={addChordRows}
+            onClose={() => setChordsOpen(false)}
+          />
+        )}
 
         <div className="pattern__grid-scroll">
           <div className="pattern__grid" ref={grid}>

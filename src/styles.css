@@ -3318,3 +3318,69 @@ button:disabled {
   border-color: var(--accent);
   color: #fff;
 }
+
+/* ---------- Chord and arpeggio tool ---------- */
+
+.chords {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 10px 20px;
+  border-bottom: 1px solid var(--border);
+  background: rgba(255, 255, 255, 0.03);
+}
+
+.chords__line {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 10px;
+  font-size: 12px;
+}
+
+.chords__text {
+  min-width: 160px;
+  flex: 0 1 220px;
+  font-family: inherit;
+}
+
+.chords__text--invalid {
+  border-color: var(--danger, #e5484d);
+}
+
+.chords__check {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  cursor: pointer;
+}
+
+.chords__close {
+  margin-left: auto;
+}
+
+.chords__names {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+  min-height: 22px;
+  align-items: center;
+}
+
+.chords__chip {
+  padding: 2px 8px;
+  border-radius: 10px;
+  background: rgba(255, 255, 255, 0.08);
+  font-size: 12px;
+  font-weight: 600;
+}
+
+.chords__error {
+  margin: 0;
+  font-size: 12px;
+  color: var(--danger, #e5484d);
+}
+
+.chords__add {
+  margin-left: auto;
+}
