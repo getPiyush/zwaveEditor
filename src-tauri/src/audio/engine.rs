@@ -9,11 +9,16 @@ use cpal::traits::{DeviceTrait, HostTrait, StreamTrait};
 
 use super::decode::DecodedAudio;
 use super::fx::{FxState, TrackFx};
+use super::loudness::{LiveMeter, MeterShared};
 use super::master::{Limiter, MasterBus};
 
 /// Length of the fade applied when starting and stopping, in seconds.
 /// Without it, cutting the signal mid-cycle is audible as a click.
 const RAMP_SECONDS: f32 = 0.008;
+/// The dip either side of a loop's join, so jumping back doesn't click.
+const LOOP_FADE_SECONDS: f64 = 0.003;
+/// A loop shorter than this is ignored.
+const MIN_LOOP_SECONDS: f64 = 0.05;
 
 pub struct Track {
     pub audio: Arc<DecodedAudio>,
@@ -51,7 +56,7 @@ impl Track {
     /// Where the track ends on the session timeline, in seconds, including
     /// any reverb or echoes ringing on past its last sound.
     pub fn end_secs(&self) -> f64 {
-        let tail = self.fx.map(|fx| fx.tail_secs()).unwrap_or(0.0);
+        let tail = self.fx.as_ref().map(|fx| fx.tail_secs()).unwrap_or(0.0);
         self.offset_secs + self.audio.duration_secs() + tail
     }
 }
@@ -92,6 +97,12 @@ pub struct Mixer {
     /// Bumped on every seek and play, telling effect tails from the old spot
     /// to fall silent rather than ring on somewhere they don't belong.
     fx_epoch: AtomicU64,
+    /// A stretch of the session that playback goes round and round, in
+    /// seconds as `f64::to_bits`; an end of zero bits means no loop.
+    loop_start_bits: AtomicU64,
+    loop_end_bits: AtomicU64,
+    /// Loudness of what is heard, measured in the callback.
+    pub meter: MeterShared,
 }
 
 impl Mixer {
@@ -148,6 +159,33 @@ impl Mixer {
         self.playing.store(true, Ordering::Relaxed);
     }
 
+    /// Sets the stretch playback loops round, or None to play straight on.
+    /// The playhead jumps back only when it reaches the end from inside the
+    /// loop, so playing from past it runs on as usual.
+    pub fn set_loop(&self, region: Option<(f64, f64)>) {
+        let (start, end) = match region {
+            Some((start, end)) if start.is_finite() && end.is_finite() && end - start.max(0.0) >= MIN_LOOP_SECONDS => {
+                (start.max(0.0), end)
+            }
+            _ => (0.0, 0.0),
+        };
+        // The end goes last, so a half-written region is never read as a loop.
+        self.loop_end_bits.store(0, Ordering::Relaxed);
+        self.loop_start_bits.store(start.to_bits(), Ordering::Relaxed);
+        self.loop_end_bits.store(end.to_bits(), Ordering::Relaxed);
+    }
+
+    /// The loop as playback will use it: cut to the session's end, or None.
+    pub fn loop_region(&self) -> Option<(f64, f64)> {
+        let end = f64::from_bits(self.loop_end_bits.load(Ordering::Relaxed));
+        if end <= 0.0 {
+            return None;
+        }
+        let start = f64::from_bits(self.loop_start_bits.load(Ordering::Relaxed));
+        let end = end.min(self.duration());
+        (end - start >= MIN_LOOP_SECONDS).then_some((start, end))
+    }
+
     pub fn set_master(&self, master: MasterBus) {
         self.master.store(Arc::new(master.sanitized()));
     }
@@ -184,6 +222,8 @@ impl Mixer {
         // Jumping elsewhere lets playback run on rather than stop at a selection's end.
         self.stop_bits.store(0, Ordering::Relaxed);
         self.fx_epoch.fetch_add(1, Ordering::Relaxed);
+        // Measuring from somewhere new starts the integrated reading over.
+        self.meter.reset();
     }
 
     /// Tells the mixer the output device's rate, so effects are sized for it.
@@ -316,7 +356,7 @@ impl Mixer {
     /// buffer finishes in the next.
     pub fn fill(&self, data: &mut [f32], out_channels: usize, rate: f64, ramp: &mut f32) {
         let mut limiter = Limiter::new(rate);
-        self.fill_with(data, out_channels, rate, ramp, &mut limiter);
+        self.fill_with(data, out_channels, rate, ramp, &mut limiter, None);
     }
 
     /// `fill`, with the limiter's state carried between calls by the caller.
@@ -327,6 +367,7 @@ impl Mixer {
         rate: f64,
         ramp: &mut f32,
         limiter: &mut Limiter,
+        mut meter: Option<&mut LiveMeter>,
     ) {
         let tracks = self.tracks.load();
         let master = **self.master.load();
@@ -334,10 +375,17 @@ impl Mixer {
         let mut playing = self.playing.load(Ordering::Relaxed);
         let mut target = if playing { 1.0f32 } else { 0.0f32 };
         let ramp_step = 1.0 / (RAMP_SECONDS * rate as f32).max(1.0);
+        if let Some(meter) = meter.as_mut() {
+            // Only what plays counts towards the integrated reading.
+            meter.begin(&self.meter, rate, playing || pattern_loop.is_some());
+        }
 
         // Fully stopped, fully faded and nothing auditioning: nothing to mix.
         if !playing && *ramp <= 0.0 && pattern_loop.is_none() {
             data.fill(0.0);
+            if let Some(meter) = meter.as_mut() {
+                meter.push_silence(&self.meter, data.len() / out_channels.max(1));
+            }
             return;
         }
 
@@ -355,6 +403,7 @@ impl Mixer {
         let mut position = self.position();
         let delta = 1.0 / rate;
         let epoch = self.fx_epoch.load(Ordering::Relaxed);
+        let looping = self.loop_region();
 
         for frame in data.chunks_mut(out_channels.max(1)) {
             // Stopping mid-buffer fades out from the very frame playback ends on.
@@ -401,7 +450,7 @@ impl Mixer {
                             state.clear();
                             state.epoch = epoch;
                         }
-                        state.process(fx, l, r)
+                        state.process(fx, l, r, position, position - track.offset_secs)
                     }
                     _ => (l, r),
                 };
@@ -409,8 +458,15 @@ impl Mixer {
                 right += r;
             }
 
-            left *= *ramp;
-            right *= *ramp;
+            // Dips to nothing at the loop's join and straight back up.
+            let join = match looping {
+                Some((start, end)) if position >= start && position < end => {
+                    ((position - start).min(end - position) / LOOP_FADE_SECONDS).min(1.0) as f32
+                }
+                _ => 1.0,
+            };
+            left *= *ramp * join;
+            right *= *ramp * join;
 
             if let Some(audio) = pattern_loop.as_ref() {
                 let frames = audio.frame_count() as f64;
@@ -431,6 +487,9 @@ impl Mixer {
             }
 
             let (left, right) = master.apply(left, right, limiter);
+            if let Some(meter) = meter.as_mut() {
+                meter.push(&self.meter, left, right);
+            }
 
             match out_channels {
                 0 => {}
@@ -445,7 +504,13 @@ impl Mixer {
             }
 
             if playing {
+                let before = position;
                 position += delta;
+                if let Some((start, end)) = looping {
+                    if before < end && position >= end && before >= start - delta {
+                        position = start + (position - end);
+                    }
+                }
             }
         }
 
@@ -561,13 +626,14 @@ fn start_stream(mixer: Arc<Mixer>) -> Result<(cpal::Stream, u32), String> {
     let on_error = |err| eprintln!("audio output error: {err}");
     let mut ramp = 0.0f32;
     let mut limiter = Limiter::new(sample_rate as f64);
+    let mut meter = LiveMeter::new(sample_rate as f64);
     let mut preview_ramp = 0.0f32;
 
     let stream = match sample_format {
         cpal::SampleFormat::F32 => device.build_output_stream(
             stream_config,
             move |data: &mut [f32], _| {
-                mixer.fill_with(data, channels, sample_rate as f64, &mut ramp, &mut limiter);
+                mixer.fill_with(data, channels, sample_rate as f64, &mut ramp, &mut limiter, Some(&mut meter));
                 mixer.fill_preview(data, channels, sample_rate as f64, &mut preview_ramp);
             },
             on_error,
@@ -585,6 +651,7 @@ fn start_stream(mixer: Arc<Mixer>) -> Result<(cpal::Stream, u32), String> {
                         sample_rate as f64,
                         &mut ramp,
                         &mut limiter,
+                        Some(&mut meter),
                     );
                     mixer.fill_preview(&mut scratch, channels, sample_rate as f64, &mut preview_ramp);
                     for (out, value) in data.iter_mut().zip(scratch.iter()) {
@@ -627,6 +694,104 @@ mod tests {
         }
     }
 
+    /// Plays `seconds` of the mixer at 1 kHz, returning the left output.
+    fn run(mixer: &Mixer, seconds: f64) -> Vec<f32> {
+        let mut ramp = 1.0;
+        let mut data = vec![0.0f32; (seconds * 1000.0).round() as usize * 2];
+        mixer.fill(&mut data, 2, 1000.0, &mut ramp);
+        data.chunks(2).map(|f| f[0]).collect()
+    }
+
+    #[test]
+    fn the_meter_hears_the_output_and_starts_over_on_a_seek() {
+        let rate = 48_000.0;
+        let mixer = Mixer::default();
+        // A -20 dBFS 1 kHz tone on both sides.
+        let tone: Vec<f32> = (0..480_000)
+            .map(|i| 0.1 * (std::f64::consts::TAU * 1_000.0 * i as f64 / rate).sin() as f32)
+            .collect();
+        let mut track = constant_track(0.0, 0, 48_000, 1.0);
+        track.audio = Arc::new(DecodedAudio {
+            channels: vec![tone.clone(), tone],
+            sample_rate: 48_000,
+            codec: "test".into(),
+            bits_per_sample: None,
+        });
+        mixer.set_tracks(vec![track]);
+        mixer.play();
+
+        let (mut ramp, mut limiter, mut meter) = (1.0, Limiter::new(rate), LiveMeter::new(rate));
+        let mut buffer = vec![0.0f32; 1_024];
+        for _ in 0..(48_000 * 4 / 512) {
+            mixer.fill_with(&mut buffer, 2, rate, &mut ramp, &mut limiter, Some(&mut meter));
+        }
+        let reading = mixer.meter.reading();
+        assert!((reading.integrated.unwrap() - (-20.0)).abs() < 0.2, "{reading:?}");
+        assert!((reading.short_term.unwrap() - (-20.0)).abs() < 0.2);
+
+        mixer.seek(1.0);
+        mixer.fill_with(&mut buffer, 2, rate, &mut ramp, &mut limiter, Some(&mut meter));
+        let fresh = mixer.meter.reading();
+        assert_eq!(fresh.integrated, None);
+        assert!(fresh.seconds < 0.02);
+    }
+
+    #[test]
+    fn a_loop_goes_round_and_round() {
+        let mixer = Mixer::default();
+        mixer.set_tracks(vec![constant_track(0.5, 10_000, 1000, 1.0)]);
+        mixer.set_loop(Some((1.0, 2.0)));
+        mixer.seek(1.5);
+        mixer.play();
+        run(&mixer, 2.25);
+        // 1.5 → 2.0, back to 1.0, round once more, then a quarter past.
+        assert!((mixer.position() - 1.75).abs() < 1e-6, "{}", mixer.position());
+        assert!(mixer.is_playing());
+    }
+
+    #[test]
+    fn the_join_dips_instead_of_clicking() {
+        let mixer = Mixer::default();
+        mixer.set_tracks(vec![constant_track(0.5, 10_000, 1000, 1.0)]);
+        mixer.set_loop(Some((1.0, 2.0)));
+        mixer.seek(1.9);
+        mixer.play();
+        let out = run(&mixer, 0.2);
+        // The last frame before the end and the first after the start are quiet.
+        assert!(out[99] < 0.25, "fading out: {}", out[99]);
+        assert!(out[100] < 0.25, "fading back in: {}", out[100]);
+        assert!((out[50] - 0.5).abs() < 1e-6 && (out[150] - 0.5).abs() < 1e-6);
+    }
+
+    #[test]
+    fn playing_from_past_the_loop_runs_on() {
+        let mixer = Mixer::default();
+        mixer.set_tracks(vec![constant_track(0.5, 10_000, 1000, 1.0)]);
+        mixer.set_loop(Some((1.0, 2.0)));
+        mixer.seek(3.0);
+        mixer.play();
+        run(&mixer, 1.0);
+        assert!((mixer.position() - 4.0).abs() < 1e-6);
+    }
+
+    #[test]
+    fn a_loop_past_the_end_wraps_at_the_end_and_tiny_ones_are_ignored() {
+        let mixer = Mixer::default();
+        mixer.set_tracks(vec![constant_track(0.5, 3_000, 1000, 1.0)]);
+        mixer.set_loop(Some((2.0, 9.0)));
+        assert_eq!(mixer.loop_region(), Some((2.0, 3.0)));
+        mixer.seek(2.5);
+        mixer.play();
+        run(&mixer, 1.0);
+        assert!(mixer.is_playing(), "it loops rather than stopping at the end");
+        assert!((mixer.position() - 2.5).abs() < 1e-6, "{}", mixer.position());
+
+        mixer.set_loop(Some((1.0, 1.01)));
+        assert_eq!(mixer.loop_region(), None);
+        mixer.set_loop(None);
+        assert_eq!(mixer.loop_region(), None);
+    }
+
     #[test]
     fn sums_tracks_and_advances_the_playhead() {
         let mixer = Mixer::default();
@@ -652,6 +817,13 @@ mod tests {
             feedback: 0.0,
             wet: 1.0,
             dry: 1.0,
+            duck: 0.0,
+            duck_release: 0.5,
+            bpm: 0.0,
+            eq: Default::default(),
+            drive: Default::default(),
+            comp: Default::default(),
+            lanes: Vec::new(),
         };
         // A click: 1.0 for one frame, then 9 ms of silence.
         let click = || {
@@ -668,7 +840,7 @@ mod tests {
                 false,
                 0.0,
             )
-            .with_fx(7, Some(echo))
+            .with_fx(7, Some(echo.clone()))
         };
         let mixer = Mixer::default();
         mixer.set_tracks(vec![click()]);

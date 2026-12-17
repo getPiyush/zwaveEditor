@@ -16,7 +16,7 @@
  * "Regenerate" gives fresh takes on the same analysis.
  */
 
-import { barSeconds, clampBpm, newPatternId, STEPS_PER_BAR, synthRow, voiceInfo } from "./beat";
+import { barSeconds, clampBpm, newPatternId, soundLabel, STEPS_PER_BAR, synthRow, voiceInfo } from "./beat";
 import type { Chord, Pattern, PatternRow, SynthVoice, VocalAnalysis } from "../types";
 
 /** The most variations offered at once. */
@@ -561,7 +561,7 @@ export function generateBeats(a: VocalAnalysis, options: GenerateOptions): BeatV
     const built = spec.build(ctx);
     const rows = built.rows.filter((row) => row.steps.some(Boolean)).slice(0, 12);
     const swing = Math.min(0.6, Math.max(0, spec.baseSwing * 0.6 + a.swing * 0.5));
-    const instruments = [...new Set(rows.map((row) => (row.sound.kind === "synth" ? voiceInfo(row.sound.voice).label : row.sound.name)))];
+    const instruments = [...new Set(rows.map((row) => soundLabel(row.sound)))];
     const leadLabel = voiceInfo(built.lead as SynthVoice).label;
     return {
       id: newPatternId(),

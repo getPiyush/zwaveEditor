@@ -588,6 +588,16 @@ button:disabled {
   font-size: 12px;
 }
 
+.track__copies {
+  flex: none;
+  padding: 0 5px;
+  border-radius: 8px;
+  background: rgba(138, 185, 255, 0.14);
+  color: #8ab9ff;
+  font-size: 11px;
+  font-variant-numeric: tabular-nums;
+}
+
 .track__header--collapsed {
   align-items: center;
   padding: 6px 4px;
@@ -877,6 +887,13 @@ button:disabled {
   width: 100%;
 }
 
+/* Beat mode: more copies of a beat on the same row, drawn over the first. */
+.track__lane > .track__canvas:not(:first-child) {
+  position: absolute;
+  top: 0;
+  left: 0;
+}
+
 /* The overlay only paints; pointer events are handled on the timeline root so
    the track list underneath stays scrollable. */
 .timeline__overlay {
@@ -1014,6 +1031,27 @@ button:disabled {
   background: var(--accent);
   box-shadow: 0 0 10px var(--accent);
   pointer-events: none;
+}
+
+/* While a track is dragged: a faint outline where it started. */
+.track__ghost {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  border: 1px dashed;
+  border-radius: 3px;
+  background: rgba(255, 255, 255, 0.04);
+  opacity: 0.7;
+  pointer-events: none;
+}
+
+.track__ghost-label {
+  position: absolute;
+  left: 6px;
+  bottom: 4px;
+  font-size: 10px;
+  color: var(--text-dim);
+  white-space: nowrap;
 }
 
 .track__selection {
@@ -1818,6 +1856,20 @@ button:disabled {
   color: #f5cd8c;
 }
 
+/* The snap sound's on/off switch, beside the snap setting. */
+.beatbar__tick {
+  height: 26px;
+  margin-left: -8px;
+  padding: 0 6px;
+  font-size: 13px;
+  line-height: 1;
+  opacity: 0.55;
+}
+
+.beatbar__tick--on {
+  opacity: 1;
+}
+
 /* Thin vertical rules between header options. */
 .session__divider,
 .beatbar__divider {
@@ -1936,7 +1988,7 @@ button:disabled {
 /* ---------- Pattern editor ---------- */
 
 .modal__content.pattern {
-  width: min(1110px, 100%);
+  width: min(1180px, 100%);
   display: flex;
   flex-direction: column;
 }
@@ -2010,7 +2062,7 @@ button:disabled {
   display: flex;
   align-items: center;
   gap: 6px;
-  width: 496px;
+  width: 560px;
   flex-shrink: 0;
 }
 
@@ -2926,4 +2978,1195 @@ button:disabled {
     animation: none;
     opacity: 0.5;
   }
+}
+
+/* Beat mode: the bar a track is dragged by, along the top of its clip. */
+.track__grip {
+  position: absolute;
+  top: 0;
+  display: flex;
+  align-items: center;
+  padding: 0 6px;
+  box-sizing: border-box;
+  background: rgba(255, 255, 255, 0.07);
+  border-top: 2px solid;
+  cursor: grab;
+  overflow: hidden;
+  z-index: 1;
+}
+
+.track__grip:hover {
+  background: rgba(255, 255, 255, 0.13);
+}
+
+.track__grip--moving {
+  cursor: grabbing;
+  background: rgba(255, 255, 255, 0.18);
+}
+
+.track__grip-name {
+  font-size: 11px;
+  color: rgba(255, 255, 255, 0.75);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  pointer-events: none;
+}
+
+.track__gap {
+  position: absolute;
+  padding: 2px 8px;
+  border-radius: 4px;
+  background: var(--accent);
+  color: #0b0f16;
+  font-size: 11px;
+  font-weight: 600;
+  white-space: nowrap;
+  pointer-events: none;
+  z-index: 2;
+}
+
+.track__grip--picked {
+  background: rgba(61, 139, 253, 0.35);
+  box-shadow: inset 0 0 0 1px var(--accent);
+}
+
+.track__grip--picked:hover {
+  background: rgba(61, 139, 253, 0.45);
+}
+
+/* On a shared row, the copy the header is showing. */
+.track__grip--focused .track__grip-name {
+  font-weight: 600;
+  color: var(--text);
+}
+
+/* Beat mode: the gap before a beat, across the empty stretch ahead of it. */
+.track__gap-span {
+  position: absolute;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  border-bottom: 1px dashed rgba(255, 255, 255, 0.25);
+  box-sizing: border-box;
+  z-index: 1;
+}
+
+.track__gap-label {
+  padding: 0 6px;
+  border: none;
+  border-radius: 3px;
+  background: rgba(13, 19, 29, 0.9);
+  color: rgba(255, 255, 255, 0.7);
+  font-size: 10px;
+  line-height: 14px;
+  white-space: nowrap;
+  cursor: text;
+}
+
+.track__gap-label:hover {
+  color: #fff;
+  background: rgba(61, 139, 253, 0.4);
+}
+
+.track__gap-input {
+  width: 110px;
+  padding: 0 4px;
+  font-size: 11px;
+  line-height: 14px;
+  border: 1px solid var(--accent);
+  border-radius: 3px;
+  background: #0b0f16;
+  color: #fff;
+}
+
+.track__gap-input--invalid {
+  border-color: #ff6b6b;
+}
+
+.fx__section {
+  margin-top: 8px;
+  padding-top: 8px;
+  border-top: 1px solid rgba(255, 255, 255, 0.08);
+  font-size: 11px;
+  font-weight: 600;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+  color: rgba(255, 255, 255, 0.55);
+}
+
+/* The EDM synth's settings, opened under its pattern row. */
+.pattern__row--synth {
+  flex-wrap: wrap;
+}
+
+.synth {
+  flex-basis: 100%;
+  max-width: 900px;
+  box-sizing: border-box;
+  /* Stays in view when the step grid is scrolled sideways. */
+  position: sticky;
+  left: 0;
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 6px 18px;
+  padding: 10px 12px;
+  margin: 2px 0 6px;
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  background: rgba(255, 255, 255, 0.03);
+}
+
+.synth__group {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  min-width: 0;
+}
+
+.synth__heading {
+  font-size: 11px;
+  font-weight: 600;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+  color: rgba(255, 255, 255, 0.55);
+}
+
+.synth__waves,
+.synth__presets {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+  align-items: center;
+}
+
+.synth__presets {
+  grid-column: 1 / -1;
+  padding-top: 6px;
+  border-top: 1px solid rgba(255, 255, 255, 0.06);
+}
+
+.synth__wave--on {
+  background: var(--accent);
+  border-color: var(--accent);
+  color: #fff;
+}
+
+.synth__control {
+  display: grid;
+  grid-template-columns: 66px minmax(0, 1fr) 62px;
+  align-items: center;
+  gap: 6px;
+  font-size: 11px;
+}
+
+.synth__label {
+  color: rgba(255, 255, 255, 0.65);
+  font-size: 11px;
+}
+
+.synth__value {
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+  color: rgba(255, 255, 255, 0.8);
+}
+
+@media (max-width: 900px) {
+  .synth {
+    grid-template-columns: 1fr;
+  }
+}
+
+/* Automation: a lane under a track, drawing a setting over time. */
+.track__automation--set {
+  color: var(--accent-soft);
+}
+
+.track__automation--open {
+  color: #fff;
+  background: rgba(61, 139, 253, 0.35);
+}
+
+.automation__head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  align-content: center;
+  gap: 4px 6px;
+  padding: 0 10px;
+  border-top: 1px dashed rgba(255, 255, 255, 0.08);
+  background: rgba(255, 255, 255, 0.02);
+  overflow: hidden;
+}
+
+.automation__head select {
+  max-width: 140px;
+}
+
+.automation__hint {
+  flex-basis: 100%;
+  font-size: 10px;
+  color: rgba(255, 255, 255, 0.4);
+}
+
+.automation__lane {
+  position: relative;
+  border-top: 1px dashed rgba(255, 255, 255, 0.08);
+  background: #0a0f17;
+  overflow: hidden;
+}
+
+.automation__svg {
+  display: block;
+  cursor: crosshair;
+  touch-action: none;
+}
+
+.automation__span {
+  fill: rgba(255, 255, 255, 0.035);
+}
+
+.automation__readout {
+  position: absolute;
+  padding: 1px 6px;
+  border-radius: 3px;
+  background: rgba(13, 19, 29, 0.92);
+  color: #fff;
+  font-size: 10px;
+  white-space: nowrap;
+  pointer-events: none;
+}
+
+/* Section markers: coloured bands above the ruler, each headed by a flag. */
+.timeline__marker-row {
+  background: var(--surface);
+}
+
+.timeline__marker-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  padding: 0 6px 0 10px;
+}
+
+.timeline__marker-title {
+  font-size: 10px;
+  font-weight: 600;
+  text-transform: uppercase;
+  letter-spacing: 0.05em;
+  color: rgba(255, 255, 255, 0.45);
+}
+
+.timeline__marker-add {
+  width: 18px;
+  height: 16px;
+  padding: 0;
+  line-height: 14px;
+  border: 1px solid var(--border);
+  border-radius: 3px;
+  background: transparent;
+  color: rgba(255, 255, 255, 0.75);
+  cursor: pointer;
+}
+
+.timeline__marker-add:hover {
+  color: #fff;
+  border-color: var(--accent);
+}
+
+.markers {
+  position: relative;
+  height: 100%;
+  overflow: hidden;
+}
+
+.markers__section {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  border-left: 2px solid;
+  box-sizing: border-box;
+  overflow: hidden;
+}
+
+.markers__flag {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  height: 100%;
+  padding: 0 4px 0 6px;
+  font-size: 10px;
+  font-weight: 600;
+  line-height: 1;
+  color: #0b0f16;
+  white-space: nowrap;
+  cursor: grab;
+  user-select: none;
+}
+
+.markers__remove {
+  padding: 0 2px;
+  border: none;
+  background: transparent;
+  color: rgba(11, 15, 22, 0.55);
+  font-size: 12px;
+  line-height: 1;
+  cursor: pointer;
+  visibility: hidden;
+}
+
+.markers__flag:hover .markers__remove {
+  visibility: visible;
+}
+
+.markers__remove:hover {
+  color: #0b0f16;
+}
+
+.markers__input {
+  width: 110px;
+  height: 16px;
+  margin: 1px 4px;
+  padding: 0 4px;
+  font-size: 10px;
+  border: 1px solid var(--accent);
+  border-radius: 3px;
+  background: #0b0f16;
+  color: #fff;
+}
+
+.timeline__marker-line {
+  position: absolute;
+  left: 0;
+  bottom: 0;
+  width: 1px;
+  opacity: 0.45;
+  pointer-events: none;
+}
+
+/* Velocity: a lit step's strength shows as its brightness, and in Velocity
+   mode as a bar filling it from the bottom. */
+.pattern__steps .pattern__step--on {
+  opacity: calc(0.4 + 0.6 * var(--velocity, 1));
+}
+
+.pattern__steps .pattern__step--velocity {
+  cursor: ns-resize;
+}
+
+.pattern__steps .pattern__step--velocity.pattern__step--on {
+  opacity: 1;
+  color: transparent;
+  background: linear-gradient(
+    to top,
+    #e8a33d calc(var(--velocity, 1) * 100%),
+    rgba(232, 163, 61, 0.15) calc(var(--velocity, 1) * 100%)
+  );
+}
+
+.pattern__mode {
+  display: inline-flex;
+  gap: 2px;
+  margin-left: 6px;
+}
+
+.pattern__mode--on {
+  background: var(--accent);
+  border-color: var(--accent);
+  color: #fff;
+}
+
+/* ---------- Chord and arpeggio tool ---------- */
+
+.chords {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 10px 20px;
+  border-bottom: 1px solid var(--border);
+  background: rgba(255, 255, 255, 0.03);
+}
+
+.chords__line {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 10px;
+  font-size: 12px;
+}
+
+.chords__text {
+  min-width: 160px;
+  flex: 0 1 220px;
+  font-family: inherit;
+}
+
+.chords__text--invalid {
+  border-color: var(--danger, #e5484d);
+}
+
+.chords__check {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  cursor: pointer;
+}
+
+.chords__close {
+  margin-left: auto;
+}
+
+.chords__names {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+  min-height: 22px;
+  align-items: center;
+}
+
+.chords__chip {
+  padding: 2px 8px;
+  border-radius: 10px;
+  background: rgba(255, 255, 255, 0.08);
+  font-size: 12px;
+  font-weight: 600;
+}
+
+.chords__error {
+  margin: 0;
+  font-size: 12px;
+  color: var(--danger, #e5484d);
+}
+
+.chords__add {
+  margin-left: auto;
+}
+
+/* ---------- FX panel tabs and curves ---------- */
+
+.fx__tabs {
+  display: flex;
+  gap: 2px;
+  padding: 2px;
+  border-radius: 6px;
+  background: rgba(255, 255, 255, 0.04);
+}
+
+.fx__tab {
+  flex: 1;
+  position: relative;
+  padding: 4px 0;
+  border: 0;
+  border-radius: 4px;
+  background: transparent;
+  color: var(--text-dim);
+  font: inherit;
+  font-size: 11.5px;
+  cursor: pointer;
+}
+
+.fx__tab:hover:not(.fx__tab--on) {
+  color: var(--text);
+}
+
+.fx__tab.fx__tab--on,
+.fx__tab.fx__tab--on:hover {
+  background: var(--accent);
+  border-color: var(--accent);
+  color: #fff;
+}
+
+.fx__dot {
+  position: absolute;
+  top: 3px;
+  right: 5px;
+  width: 5px;
+  height: 5px;
+  border-radius: 50%;
+  background: #4cd97b;
+}
+
+.fx__curve {
+  display: block;
+  border-radius: 4px;
+  background: rgba(0, 0, 0, 0.25);
+  align-self: center;
+}
+
+.fx__curve--square {
+  align-self: auto;
+  flex: none;
+}
+
+.fx__curve-grid {
+  stroke: rgba(255, 255, 255, 0.1);
+  stroke-width: 1;
+}
+
+.fx__curve-grid--threshold {
+  stroke: rgba(255, 200, 80, 0.45);
+  stroke-dasharray: 2 2;
+}
+
+.fx__curve-line {
+  fill: none;
+  stroke: var(--accent);
+  stroke-width: 2;
+  stroke-linejoin: round;
+}
+
+.fx__comp {
+  display: flex;
+  gap: 10px;
+  align-items: center;
+}
+
+.fx__off {
+  align-self: flex-start;
+  margin-left: 70px;
+}
+
+.fx__hint--lead {
+  margin-bottom: 2px;
+}
+
+/* Slides: a slid step is joined to the one before by a bar through the gap. */
+.pattern__steps .pattern__step--slide {
+  position: relative;
+  overflow: visible;
+  border-left-color: transparent;
+  border-top-left-radius: 0;
+  border-bottom-left-radius: 0;
+}
+
+.pattern__steps .pattern__step--slide::before {
+  content: "";
+  position: absolute;
+  left: -7px;
+  top: 50%;
+  width: 8px;
+  height: 4px;
+  margin-top: -2px;
+  border-radius: 2px;
+  background: #f5cd8c;
+  pointer-events: none;
+}
+
+.pattern__steps--inert {
+  opacity: 0.35;
+  pointer-events: none;
+}
+
+/* ---------- Loop region ---------- */
+
+.timeline__loop-row {
+  background: var(--surface);
+}
+
+.timeline__loop-toggle {
+  width: 18px;
+  height: 12px;
+  padding: 0;
+  font-size: 10px;
+  line-height: 10px;
+  border: 1px solid var(--border);
+  border-radius: 3px;
+  background: transparent;
+  color: rgba(255, 255, 255, 0.6);
+  cursor: pointer;
+}
+
+.timeline__loop-toggle:disabled {
+  opacity: 0.35;
+  cursor: default;
+}
+
+.timeline__loop-toggle.timeline__loop-toggle--on {
+  background: #3ec7a5;
+  border-color: #3ec7a5;
+  color: #0b0f16;
+}
+
+.loop {
+  position: relative;
+  height: 100%;
+  overflow: hidden;
+  cursor: crosshair;
+}
+
+.loop__region {
+  position: absolute;
+  top: 1px;
+  bottom: 1px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  box-sizing: border-box;
+  padding: 0 2px 0 6px;
+  border: 1px solid rgba(62, 199, 165, 0.6);
+  border-left-width: 3px;
+  border-right-width: 3px;
+  border-radius: 3px;
+  background: rgba(62, 199, 165, 0.12);
+  color: rgba(62, 199, 165, 0.85);
+  font-size: 9.5px;
+  font-weight: 600;
+  white-space: nowrap;
+  overflow: hidden;
+  cursor: grab;
+}
+
+.loop__region--on {
+  background: rgba(62, 199, 165, 0.55);
+  border-color: #3ec7a5;
+  color: #072019;
+}
+
+.loop__label {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  pointer-events: none;
+}
+
+.loop__clear {
+  padding: 0 2px;
+  border: none;
+  background: transparent;
+  color: inherit;
+  font-size: 11px;
+  line-height: 1;
+  cursor: pointer;
+  visibility: hidden;
+}
+
+.loop__region:hover .loop__clear {
+  visibility: visible;
+}
+
+.timeline__loop-shade {
+  position: absolute;
+  bottom: 0;
+  background: rgba(62, 199, 165, 0.06);
+  border-left: 1px solid rgba(62, 199, 165, 0.45);
+  border-right: 1px solid rgba(62, 199, 165, 0.45);
+  pointer-events: none;
+}
+
+.transport__loop {
+  font-size: 15px;
+  line-height: 1;
+}
+
+.transport .transport__loop--on,
+.transport .transport__loop--on:hover:not(:disabled) {
+  background: #3ec7a5;
+  border-color: #3ec7a5;
+  color: #0b0f16;
+}
+
+/* ---------- Genre templates ---------- */
+
+.modal__content.templates {
+  width: min(760px, 100%);
+  padding: 0 22px 18px;
+}
+
+.templates .modal__header {
+  margin: 0 -22px 14px;
+}
+
+.templates__genres {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(200px, 1fr));
+  gap: 8px;
+}
+
+.templates__genre {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 3px;
+  padding: 10px 12px;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background: rgba(255, 255, 255, 0.03);
+  color: var(--text);
+  text-align: left;
+  font: inherit;
+  cursor: pointer;
+}
+
+.templates__genre:hover {
+  border-color: rgba(255, 255, 255, 0.25);
+}
+
+.templates .templates__genre--on,
+.templates .templates__genre--on:hover {
+  border-color: var(--accent);
+  background: rgba(61, 139, 253, 0.12);
+}
+
+.templates__name {
+  font-size: 14px;
+  font-weight: 600;
+}
+
+.templates__meta {
+  font-size: 11px;
+  color: var(--accent-soft, #8fb8ff);
+  font-variant-numeric: tabular-nums;
+}
+
+.templates__blurb {
+  font-size: 11.5px;
+  line-height: 1.4;
+  color: var(--text-dim);
+}
+
+.templates__options {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 18px;
+  margin: 14px 0 10px;
+  font-size: 12px;
+}
+
+.templates__field {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.templates__progression {
+  color: var(--text-dim);
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+}
+
+.templates__song {
+  display: flex;
+  gap: 2px;
+  height: 30px;
+}
+
+.templates__section {
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  min-width: 0;
+  padding: 0 6px;
+  border-left: 3px solid;
+  border-radius: 3px;
+  font-size: 10.5px;
+  font-weight: 600;
+  white-space: nowrap;
+  overflow: hidden;
+}
+
+.templates__section small {
+  font-size: 9.5px;
+  font-weight: 400;
+  color: var(--text-dim);
+}
+
+.templates__parts {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(220px, 1fr));
+  gap: 4px 16px;
+  margin: 12px 0 0;
+  padding: 0;
+  list-style: none;
+  font-size: 12px;
+}
+
+.templates__parts li {
+  display: flex;
+  gap: 8px;
+}
+
+.templates__parts span {
+  color: var(--text-dim);
+}
+
+.templates__note {
+  margin: 12px 0 0;
+  font-size: 11.5px;
+  color: var(--text-dim);
+}
+
+.empty__template {
+  margin-top: 10px;
+  border-color: rgba(61, 139, 253, 0.45);
+  background: rgba(61, 139, 253, 0.08);
+}
+
+.empty__template .empty__pattern-title {
+  color: #8fb8ff;
+}
+
+/* Loudness meter in the beat bar, and its panel. */
+.lmeter {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  padding: 3px 8px;
+  border: 1px solid transparent;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--text);
+  font: inherit;
+  cursor: pointer;
+}
+
+.lmeter:hover,
+.lmeter.lmeter--open {
+  border-color: var(--border);
+  background: var(--surface-raised);
+}
+
+.lmeter__track {
+  position: relative;
+  width: 96px;
+  height: 8px;
+  border-radius: 4px;
+  background: #0a0e15;
+  box-shadow: inset 0 0 0 1px var(--border);
+  overflow: hidden;
+}
+
+.lmeter__fill {
+  position: absolute;
+  inset: 0 auto 0 0;
+  background: linear-gradient(90deg, #2c6fd6, var(--accent-soft));
+  transition: width 90ms linear;
+}
+
+.lmeter__fill--near {
+  background: linear-gradient(90deg, #2a9d6a, #5fd39a);
+}
+
+/* The loudest sample just now: a thin line that runs ahead of the fill. */
+.lmeter__level {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  width: 2px;
+  margin-left: -1px;
+  background: rgba(255, 255, 255, 0.55);
+  transition: left 90ms linear;
+}
+
+.lmeter__target {
+  position: absolute;
+  top: -1px;
+  bottom: -1px;
+  width: 2px;
+  margin-left: -1px;
+  background: #f5cd8c;
+}
+
+.lmeter__value {
+  min-width: 38px;
+  text-align: right;
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+}
+
+.lmeter__clip {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: #2a3346;
+}
+
+.lmeter__clip--on {
+  background: var(--danger);
+  box-shadow: 0 0 6px var(--danger);
+}
+
+.lpanel {
+  gap: 10px;
+  font-size: 12px;
+}
+
+.lpanel__head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.lpanel__head select {
+  flex: 1;
+  min-width: 0;
+}
+
+.lpanel__section {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding-top: 8px;
+  border-top: 1px solid var(--border);
+}
+
+.lpanel__title {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  color: var(--text-dim);
+  font-size: 10px;
+  font-weight: 600;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+}
+
+.lpanel__small {
+  padding: 2px 8px;
+  font-size: 11px;
+  text-transform: none;
+  letter-spacing: 0;
+}
+
+.lpanel__bar {
+  display: grid;
+  grid-template-columns: 74px 1fr 40px;
+  align-items: center;
+  gap: 8px;
+  color: var(--text-dim);
+}
+
+.lpanel__bar--strong {
+  color: var(--text);
+  font-weight: 600;
+}
+
+.lpanel__track {
+  width: auto;
+  height: 10px;
+}
+
+.lpanel__bar-value {
+  text-align: right;
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  color: var(--text);
+}
+
+.lpanel__stats {
+  display: grid;
+  grid-template-columns: repeat(4, 1fr);
+  gap: 6px;
+}
+
+.lpanel__stat {
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  font-size: 11.5px;
+}
+
+.lpanel__stat > span {
+  color: var(--text-dim);
+  font-family: system-ui, sans-serif;
+  font-size: 10px;
+}
+
+.lpanel__stat--warn {
+  color: #ff9b9b;
+}
+
+.lpanel__hint,
+.lpanel__error,
+.lpanel__match {
+  margin: 0;
+  color: var(--text-dim);
+  line-height: 1.45;
+}
+
+.lpanel__error {
+  color: var(--danger);
+}
+
+.lpanel__match {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 6px;
+  color: var(--text);
+}
+
+.lpanel__apply {
+  background: var(--accent);
+  border-color: var(--accent);
+  color: #fff;
+}
+
+.lpanel__verdicts {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.lpanel__verdict {
+  padding: 4px 8px;
+  border-left: 3px solid;
+  border-radius: 3px;
+  line-height: 1.4;
+}
+
+.lpanel__verdict--good {
+  border-color: #3fbf86;
+  background: rgba(63, 191, 134, 0.1);
+}
+
+.lpanel__verdict--warn {
+  border-color: #e8a33d;
+  background: rgba(232, 163, 61, 0.1);
+}
+
+.lpanel__verdict--bad {
+  border-color: var(--danger);
+  background: rgba(255, 107, 107, 0.1);
+}
+
+.lpanel__graph {
+  display: block;
+  border-radius: 4px;
+  background: #0a0e15;
+}
+
+.lpanel__grid {
+  stroke: #1a2232;
+  stroke-width: 1;
+}
+
+.lpanel__graph-target {
+  stroke: #f5cd8c;
+  stroke-dasharray: 4 3;
+  stroke-width: 1;
+}
+
+.lpanel__graph-label {
+  fill: #f5cd8c;
+  font-size: 9px;
+}
+
+.lpanel__curve {
+  fill: none;
+  stroke: var(--accent-soft);
+  stroke-width: 1.5;
+  stroke-linejoin: round;
+}
+
+.lpanel__axis {
+  display: flex;
+  justify-content: space-between;
+  color: var(--text-dim);
+  font-size: 10px;
+}
+
+/* A row's steps go in one group per beat, each the same width, so rows on
+   different grids (sixteenths, thirty-seconds, triplets) line up in time. */
+.pattern__beat {
+  display: flex;
+  gap: 4px;
+  width: 124px;
+  flex-shrink: 0;
+}
+
+.pattern__beat + .pattern__beat {
+  margin-left: 6px;
+}
+
+.pattern__beat--dense {
+  gap: 2px;
+}
+
+.pattern__steps .pattern__beat .pattern__step {
+  flex: 1 1 0;
+  width: auto;
+  min-width: 0;
+}
+
+.pattern__division {
+  width: 62px;
+  flex-shrink: 0;
+}
+
+/* The stretch, pitch and fit-to-tempo controls in Adjust Wave. */
+.adjust-section .adjust-check {
+  flex-direction: row;
+  align-items: center;
+  gap: 6px;
+  font-size: 12px;
+  font-weight: 400;
+  color: var(--text-dim);
+}
+
+.adjust-section--fit label {
+  flex-direction: row;
+  flex-wrap: wrap;
+  align-items: center;
+}
+
+.adjust-hint {
+  color: var(--text-dim);
+  font-size: 12px;
+}
+
+/* Slicing a loop into a chop pattern. */
+.modal__content.slice {
+  width: min(620px, 100%);
+}
+
+.slice__body {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.slice__wave {
+  display: block;
+  max-width: 100%;
+  height: auto;
+  border-radius: 6px;
+  background: #0a0e15;
+  box-shadow: inset 0 0 0 1px var(--border);
+}
+
+.slice__peaks {
+  fill: rgba(138, 185, 255, 0.55);
+}
+
+.slice__cut {
+  stroke: #f5cd8c;
+  stroke-width: 1;
+}
+
+.slice__label {
+  fill: #f5cd8c;
+  font-size: 9px;
+}
+
+.slice__controls {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 10px 18px;
+  font-size: 13px;
+}
+
+.slice__controls label {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.slice__summary {
+  margin: 0;
+  font-size: 12px;
+  line-height: 1.5;
+  color: var(--text-dim);
 }

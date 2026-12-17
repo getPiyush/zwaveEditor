@@ -6,12 +6,18 @@ pub mod encode;
 pub mod export;
 pub mod fx;
 pub mod history;
+pub mod loudness;
 pub mod master;
+pub mod patch;
 pub mod pattern;
 pub mod peaks;
 pub mod progress;
 pub mod recording;
+pub mod slice;
+pub mod stretch;
 pub mod synth;
+pub mod tone;
+pub mod transition;
 pub mod voice;
 
 use std::collections::HashMap;

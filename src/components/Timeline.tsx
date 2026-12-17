@@ -1,7 +1,12 @@
-import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 
 import { barSeconds, beatSeconds, gridSeconds, snapTime } from "../lib/beat";
+import { AUTOMATION_PARAMS, automatedParams, withLane } from "../lib/automation";
+import { sectionColor } from "../lib/markers";
+import { formatGap, formatShift, gapBefore, gapNeighbours, parseGap, shiftGroup, snapMove, type Span } from "../lib/clipSnap";
+import { playSnapTick, shouldTick } from "../lib/snapTick";
 import { formatTime } from "../lib/format";
+import { SHARED_SETTINGS, laneFocus, laneIds, memberAt, moveLane, packLanes } from "../lib/lanes";
 import { usePlayhead, type Playhead } from "../lib/playhead";
 import { useReorder } from "../lib/useReorder";
 import {
@@ -15,7 +20,11 @@ import {
   xToTime,
   zoomView,
 } from "../lib/waveform";
-import type { BeatSettings, Selection, Track, TuneDrop, ViewRange } from "../types";
+import type { AutomationParam, BeatSettings, Marker, Selection, Track, TuneDrop, ViewRange } from "../types";
+import type { LoopRegion } from "../lib/loop";
+import { AutomationLane } from "./AutomationLane";
+import { LoopRow } from "./LoopRow";
+import { MarkerRow } from "./MarkerRow";
 import { TrackHeader } from "./TrackHeader";
 import { TrackWaveform } from "./TrackWaveform";
 
@@ -60,7 +69,12 @@ function loadHeaderWidth(): number {
   return Number.isFinite(stored) && stored > 0 ? clampGutter(stored) : GUTTER;
 }
 const RULER_HEIGHT = 26;
+/** Height of the row of section markers above the ruler. */
+const MARKER_ROW_HEIGHT = 20;
+const LOOP_ROW_HEIGHT = 14;
 const TRACK_HEIGHT = 104;
+/** Height of a track's automation lane, when it is shown. */
+const LANE_HEIGHT = 72;
 
 interface Props {
   tracks: Track[];
@@ -70,6 +84,8 @@ interface Props {
   onViewChange: (view: ViewRange) => void;
   onSeek: (seconds: number) => void;
   onTrackChange: (clipId: number, changes: Partial<Track>) => void;
+  /** The same settings on every copy of a beat that shares a row. */
+  onTracksChange: (clipIds: number[], changes: Partial<Track>) => void;
   onTrackRemove: (clipId: number) => void;
   onTrackRename: (clipId: number, name: string) => void;
   onHoverTimeChange: (seconds: number | null) => void;
@@ -84,15 +100,48 @@ interface Props {
   beat?: BeatSettings;
   /** Beat mode only: reopens a track made in the pattern editor. */
   onTrackEditPattern?: (clipId: number) => void;
+  /** Beat mode only: places a pattern track's beat once more, after it. */
+  onTrackDuplicateBeat?: (clipId: number) => void;
   /** Beat mode: opens the beat generator with an audio track as the vocal. */
   onTrackGenerateBeat?: (clipId: number) => void;
   /** Opens a stem track to work on the tracks inside it. */
   onTrackOpenStem?: (clipId: number) => void;
-  onTrackReorder: (from: number, slot: number) => void;
+  /** Puts the tracks in this order, by clip id. */
+  onTrackOrder: (clipIds: number[]) => void;
+  /** Moves tracks to new offsets as one change. */
+  onMoveTracks: (offsets: Map<number, number>) => void;
+  /** Beat mode: the beats picked by their bars, which move together. */
+  pickedBeats: number[];
+  onPickBeat: (clipId: number, add: boolean) => void;
+  onClearPicked: () => void;
+  /** The song's sections. The row showing them appears in beat mode, or once there are any. */
+  markers: Marker[];
+  onMarkerAdd: () => void;
+  onMarkerChange: (id: string, changes: Partial<Pick<Marker, "name" | "startSecs">>) => void;
+  onMarkerRemove: (id: string) => void;
+  /** The loop region, kept while looping is off. */
+  loop: LoopRegion | null;
+  loopEnabled: boolean;
+  onLoopChange: (region: LoopRegion | null) => void;
+  onLoopMove: (region: LoopRegion) => void;
+  onLoopToggle: () => void;
 }
 
 /** Below this many pixels a drag is treated as a click, not a selection. */
 const DRAG_THRESHOLD = 3;
+/** A dragged track's edge within this many pixels of another's snaps onto it. */
+const MAGNET_PX = 10;
+/** Height of the bar a track is dragged by in beat mode. */
+const GRIP_HEIGHT = 18;
+
+/** A track being dragged along the timeline in beat mode, for the gap readout. */
+interface Moving {
+  clipId: number;
+  gap: number | null;
+  snappedTo: "edge" | "grid" | null;
+  /** How far it has moved from where the drag started, in seconds. */
+  shift: number;
+}
 
 export function Timeline({
   tracks,
@@ -102,6 +151,7 @@ export function Timeline({
   onViewChange,
   onSeek,
   onTrackChange,
+  onTracksChange,
   onTrackRemove,
   onTrackRename,
   onHoverTimeChange,
@@ -112,18 +162,59 @@ export function Timeline({
   tuneDrop,
   beat,
   onTrackEditPattern,
+  onTrackDuplicateBeat,
   onTrackGenerateBeat,
   onTrackOpenStem,
-  onTrackReorder,
+  onTrackOrder,
+  onMoveTracks,
+  pickedBeats,
+  onPickBeat,
+  onClearPicked,
+  markers,
+  onMarkerAdd,
+  onMarkerChange,
+  onMarkerRemove,
+  loop,
+  loopEnabled,
+  onLoopChange,
+  onLoopMove,
+  onLoopToggle,
 }: Props) {
+  const showMarkers = beat !== undefined || markers.length > 0;
+  // Everything above the first track: the marker row, if shown, and the ruler.
+  const headerHeight = RULER_HEIGHT + LOOP_ROW_HEIGHT + (showMarkers ? MARKER_ROW_HEIGHT : 0);
   const rootRef = useRef<HTMLDivElement>(null);
   const tracksRef = useRef<HTMLDivElement>(null);
-  const reorder = useReorder(tracksRef, tracks.length, onTrackReorder);
   const rulerRef = useRef<HTMLCanvasElement>(null);
   const gridRef = useRef<HTMLCanvasElement>(null);
   const [rootWidth, setRootWidth] = useState(0);
   const [rootHeight, setRootHeight] = useState(0);
   const [hoverX, setHoverX] = useState<number | null>(null);
+  const [moving, setMoving] = useState<Moving | null>(null);
+  // While tracks are dragged: where each one started, drawn as a faint outline.
+  const [ghosts, setGhosts] = useState<Map<number, number> | null>(null);
+
+  // In beat mode the copies of a pattern share a row. While a beat is being
+  // dragged the rows hold still, so it doesn't jump rows under the pointer.
+  const dragging = moving !== null;
+  const layoutRef = useRef<number[][] | null>(null);
+  const lanes = useMemo(
+    () => packLanes(tracks, beat !== undefined, dragging ? layoutRef.current : null),
+    [tracks, beat, dragging],
+  );
+  layoutRef.current = laneIds(lanes, tracks);
+  const reorder = useReorder(tracksRef, lanes.length, (from, slot) => onTrackOrder(moveLane(lanes, tracks, from, slot)));
+  // Tracks showing an automation lane, and which setting it shows.
+  const [automation, setAutomation] = useState<Record<number, AutomationParam>>({});
+  // Keyed by the first track on the row, which stays put as copies move.
+  const toggleAutomation = (track: Track, key: number) =>
+    setAutomation((open) => {
+      const next = { ...open };
+      if (next[key]) delete next[key];
+      // Open on a setting it already automates, else the low-pass, for builds.
+      else next[key] = automatedParams(track.fx)[0] ?? "lowpass";
+      return next;
+    });
 
   const [collapsed, setCollapsed] = useState(loadCollapsed);
   const [headerWidth, setHeaderWidth] = useState(loadHeaderWidth);
@@ -233,7 +324,7 @@ export function Timeline({
   }, [view, laneWidth, beat]);
 
   // Beat mode: bar, beat and snap lines behind the playhead, across every lane.
-  const gridHeight = Math.max(0, rootHeight - RULER_HEIGHT);
+  const gridHeight = Math.max(0, rootHeight - headerHeight);
   useEffect(() => {
     const canvas = gridRef.current;
     if (!canvas || !beat || laneWidth <= 0 || gridHeight <= 0) return;
@@ -322,28 +413,92 @@ export function Timeline({
     }
 
     // Which track was hit? The ruler and the empty space below the tracks have none.
-    const row = (event.target as HTMLElement).closest<HTMLElement>("[data-clip-id]");
-    const clipId = row ? Number(row.dataset.clipId) : null;
-    const track = clipId === null ? null : tracks.find((t) => t.clip.id === clipId) ?? null;
+    // A beat's bar names its copy; elsewhere on a shared row, the copy under the pointer.
+    const target = event.target as HTMLElement;
+    const grip = target.closest<HTMLElement>(".track__grip[data-clip-id]");
+    const row = target.closest<HTMLElement>("[data-lane]");
+    const lane = row ? lanes[Number(row.dataset.lane)] : undefined;
+    const track = grip
+      ? tracks.find((t) => t.clip.id === Number(grip.dataset.clipId)) ?? null
+      : lane
+        ? tracks[memberAt(lane, tracks, timeAtClientX(event.clientX))] ?? null
+        : null;
     if (track) onActiveTrackChange(track.clip.id);
 
-    // ⌘/Ctrl-drag slides the track along the timeline, changing where it starts.
-    if (track && (event.metaKey || event.ctrlKey)) {
+    // ⌘/Ctrl-drag, or in beat mode a drag on the track's bar, slides the track
+    // along the timeline. In beat mode it snaps to the grid and onto the edges
+    // of other tracks, so beats can sit back to back; Shift places it freely.
+    const onGrip = (event.target as HTMLElement).closest(".track__grip") !== null;
+    if (track && (onGrip || event.metaKey || event.ctrlKey)) {
       const startX = event.clientX;
       // Measured once: the view may refit as the session grows mid-drag.
       const perPixel = secondsPerPixel(viewRef.current, laneWidthRef.current);
+      // Dragging a picked beat moves every picked beat with it.
+      const group = pickedBeats.includes(track.clip.id)
+        ? tracks.filter((t) => pickedBeats.includes(t.clip.id))
+        : [track];
+      const groupIds = new Set(group.map((t) => t.clip.id));
+      const starts = new Map(group.map((t) => [t.clip.id, t.offset]));
+      const others: Span[] = tracks
+        .filter((t) => !groupIds.has(t.clip.id))
+        .map((t) => ({ start: t.offset, end: t.offset + t.clip.durationSecs }));
+      const neighbours = gapNeighbours(track, tracks, groupIds);
+      let dragged = false;
+      // What the beat was last snapped to, so the tick plays only when that changes.
+      let lastSnap: "edge" | "grid" | null = null;
       const onMove = (move: PointerEvent) => {
-        const offset = Math.max(0, snap(track.offset + (move.clientX - startX) * perPixel));
-        onTrackChange(track.clip.id, { offset });
+        if (!dragged && Math.abs(move.clientX - startX) < DRAG_THRESHOLD) return;
+        if (!dragged) {
+          dragged = true;
+          setGhosts(starts);
+          window.addEventListener("keydown", onKey, true);
+        }
+        const raw = track.offset + (move.clientX - startX) * perPixel;
+        if (!beat) {
+          onMoveTracks(shiftGroup(starts, raw - track.offset));
+          return;
+        }
+        // The beat under the pointer leads; the rest keep their distance from it.
+        const placed = snapMove(raw, track.clip.durationSecs, others, beat, MAGNET_PX * perPixel, move.shiftKey);
+        if (shouldTick(lastSnap, placed.snappedTo)) playSnapTick(placed.snappedTo);
+        lastSnap = placed.snappedTo;
+        const moved = shiftGroup(starts, placed.offset - track.offset);
+        onMoveTracks(moved);
+        const lead = moved.get(track.clip.id)!;
+        setMoving({
+          clipId: track.clip.id,
+          gap: gapBefore(lead, neighbours),
+          snappedTo: placed.snappedTo,
+          shift: lead - track.offset,
+        });
       };
-      const onUp = () => {
+      const finish = () => {
+        setMoving(null);
+        setGhosts(null);
         element.removeEventListener("pointermove", onMove);
         element.removeEventListener("pointerup", onUp);
+        window.removeEventListener("keydown", onKey, true);
+      };
+      const onUp = (up: PointerEvent) => {
+        // A click on a beat's bar picks it; Shift-click adds it to the picked ones.
+        if (!dragged && onGrip) onPickBeat(track.clip.id, up.shiftKey);
+        finish();
+      };
+      // Esc mid-drag puts everything back where it started.
+      const onKey = (key: KeyboardEvent) => {
+        if (key.key !== "Escape") return;
+        key.preventDefault();
+        key.stopPropagation();
+        onMoveTracks(new Map(starts));
+        finish();
       };
       element.addEventListener("pointermove", onMove);
       element.addEventListener("pointerup", onUp);
       return;
     }
+
+    // Anywhere else on the timeline lets go of the picked beats.
+    onClearPicked();
 
     const startX = event.clientX;
     const startTime = timeAtClientX(event.clientX);
@@ -407,6 +562,62 @@ export function Timeline({
       onPointerMove={handlePointerMove}
       onPointerLeave={handlePointerLeave}
     >
+      {showMarkers && (
+        <div className="timeline__ruler-row timeline__marker-row" style={{ height: MARKER_ROW_HEIGHT }}>
+          <div className="timeline__gutter-cell timeline__marker-head">
+            {!collapsed && <span className="timeline__marker-title">Sections</span>}
+            <button
+              type="button"
+              className="timeline__marker-add"
+              onPointerDown={(event) => event.stopPropagation()}
+              onClick={onMarkerAdd}
+              title="Mark a section (Intro, Build, Drop…) at the playhead's bar"
+              aria-label="Add a section marker at the playhead"
+            >
+              +
+            </button>
+          </div>
+          <MarkerRow
+            markers={markers}
+            view={view}
+            width={laneWidth}
+            duration={duration}
+            beat={beat}
+            onSeek={onSeek}
+            onChange={onMarkerChange}
+            onRemove={onMarkerRemove}
+          />
+        </div>
+      )}
+      <div className="timeline__ruler-row timeline__loop-row" style={{ height: LOOP_ROW_HEIGHT }}>
+        <div className="timeline__gutter-cell timeline__marker-head">
+          {!collapsed && <span className="timeline__marker-title">Loop</span>}
+          <button
+            type="button"
+            className={`timeline__loop-toggle${loopEnabled ? " timeline__loop-toggle--on" : ""}`}
+            onPointerDown={(event) => event.stopPropagation()}
+            onClick={onLoopToggle}
+            disabled={!loop}
+            aria-pressed={loopEnabled}
+            title={loop ? (loopEnabled ? "Stop looping (L)" : "Loop again (L)") : "Drag along the strip to mark a loop, or press Shift+L"}
+            aria-label="Loop on or off"
+          >
+            ⟳
+          </button>
+        </div>
+        <LoopRow
+          region={loop}
+          enabled={loopEnabled}
+          view={view}
+          width={laneWidth}
+          duration={duration}
+          markers={markers}
+          beat={beat}
+          onChange={onLoopChange}
+          onMove={onLoopMove}
+          onToggle={onLoopToggle}
+        />
+      </div>
       <div className="timeline__ruler-row">
         <div className="timeline__gutter-cell">
           <button
@@ -424,16 +635,41 @@ export function Timeline({
       </div>
 
       <div className="timeline__tracks" ref={tracksRef}>
-        {tracks.map((track, index) => {
+        {lanes.map((lane, index) => {
           const colors = trackColors(index);
+          // The header speaks for one copy on the row (its name, start and delete);
+          // its mixer and effects settings go to every copy.
+          const track = tracks[laneFocus(lane, tracks, activeClipId)];
+          const members = lane.members.map((member) => tracks[member]);
+          const ids = members.map((member) => member.clip.id);
+          const lead = members[0].clip.id;
+          const laneParam = automation[lead];
+          const changeRow = (changes: Partial<Track>) => {
+            const shared: Partial<Track> = {};
+            const own: Partial<Track> = {};
+            for (const [key, value] of Object.entries(changes)) {
+              const target = (SHARED_SETTINGS as readonly string[]).includes(key) ? shared : own;
+              (target as Record<string, unknown>)[key] = value;
+            }
+            if (Object.keys(shared).length > 0) onTracksChange(ids, shared);
+            if (Object.keys(own).length > 0) onTrackChange(track.clip.id, own);
+          };
+          const selected = selection ? members.find((member) => member.clip.id === selection.clipId) : undefined;
+          const dropOn =
+            tuneDrop && tuneDrop.kind !== "new" ? members.find((member) => member.clip.id === tuneDrop.clipId) : undefined;
           return (
             <div
-              key={track.clip.id}
-              className={`track${track.clip.id === activeClipId ? " track--active" : ""}${reorder.itemClass(
+              key={lead}
+              className={`track${ids.includes(activeClipId ?? NaN) ? " track--active" : ""}${reorder.itemClass(
                 index,
               )}`}
-              style={{ height: TRACK_HEIGHT }}
+              style={
+                laneParam
+                  ? { height: TRACK_HEIGHT + LANE_HEIGHT, gridTemplateRows: `${TRACK_HEIGHT}px ${LANE_HEIGHT}px` }
+                  : { height: TRACK_HEIGHT }
+              }
               data-clip-id={track.clip.id}
+              data-lane={index}
             >
               <TrackHeader
                 track={track}
@@ -441,13 +677,19 @@ export function Timeline({
                 index={index}
                 collapsed={collapsed}
                 dragHandle={reorder.handleProps(index)}
-                onChange={(changes) => onTrackChange(track.clip.id, changes)}
+                onChange={changeRow}
+                copies={members.length}
                 onRemove={() => onTrackRemove(track.clip.id)}
                 onRename={(name) => onTrackRename(track.clip.id, name)}
                 bpm={beat?.bpm}
                 onEditPattern={
                   onTrackEditPattern && track.patternId
                     ? () => onTrackEditPattern(track.clip.id)
+                    : undefined
+                }
+                onDuplicateBeat={
+                  onTrackDuplicateBeat && track.patternId
+                    ? () => onTrackDuplicateBeat(track.clip.id)
                     : undefined
                 }
                 onGenerateBeat={
@@ -460,31 +702,84 @@ export function Timeline({
                     ? () => onTrackOpenStem(track.clip.id)
                     : undefined
                 }
+                onToggleAutomation={() => toggleAutomation(track, lead)}
+                automationOpen={laneParam !== undefined}
+                automated={automatedParams(track.fx).length > 0}
               />
               <div className="track__lane">
-                <TrackWaveform
-                  clip={track.clip}
-                  offset={track.offset}
-                  view={view}
-                  width={laneWidth}
-                  height={TRACK_HEIGHT - 2}
-                  colors={colors}
-                  dimmed={!track.inMaster || track.muted || (anySoloed && !track.soloed)}
-                />
-                {selection?.clipId === track.clip.id && (
+                {members.map((member) => (
+                  <TrackWaveform
+                    key={member.clip.id}
+                    clip={member.clip}
+                    offset={member.offset}
+                    view={view}
+                    width={laneWidth}
+                    height={TRACK_HEIGHT - 2}
+                    colors={colors}
+                    dimmed={!member.inMaster || member.muted || (anySoloed && !member.soloed)}
+                  />
+                ))}
+                {ghosts &&
+                  members.map((member) => {
+                    const from = ghosts.get(member.clip.id);
+                    if (from === undefined || Math.abs(from - member.offset) < 1e-6) return null;
+                    const left = timeToX(from, view, laneWidth);
+                    const right = timeToX(from + member.clip.durationSecs, view, laneWidth);
+                    if (right <= 0 || left >= laneWidth) return null;
+                    return (
+                      <div
+                        key={`ghost-${member.clip.id}`}
+                        className="track__ghost"
+                        style={{ left, width: right - left, borderColor: colors.peak }}
+                      >
+                        <span className="track__ghost-label">was here · Esc to put back</span>
+                      </div>
+                    );
+                  })}
+                {beat &&
+                  members.map((member) => (
+                    <TrackGrip
+                      key={member.clip.id}
+                      track={member}
+                      view={view}
+                      laneWidth={laneWidth}
+                      color={colors.peak}
+                      moving={moving?.clipId === member.clip.id ? moving : null}
+                      picked={pickedBeats.includes(member.clip.id)}
+                      focused={members.length > 1 && member === track}
+                      bpm={beat.bpm}
+                    />
+                  ))}
+                {beat &&
+                  members.map(
+                    (member) =>
+                      member.patternId &&
+                      moving?.clipId !== member.clip.id && (
+                        <GapLabel
+                          key={member.clip.id}
+                          track={member}
+                          tracks={tracks}
+                          view={view}
+                          laneWidth={laneWidth}
+                          bpm={beat.bpm}
+                          onMoveTracks={onMoveTracks}
+                        />
+                      ),
+                  )}
+                {selection && selected && (
                   <div
                     className="track__selection"
                     style={{
-                      left: timeToX(track.offset + selection.start, view, laneWidth),
+                      left: timeToX(selected.offset + selection.start, view, laneWidth),
                       width: Math.max(
                         1,
-                        timeToX(track.offset + selection.end, view, laneWidth) -
-                          timeToX(track.offset + selection.start, view, laneWidth),
+                        timeToX(selected.offset + selection.end, view, laneWidth) -
+                          timeToX(selected.offset + selection.start, view, laneWidth),
                       ),
                     }}
                   />
                 )}
-                {tuneDrop && tuneDrop.kind !== "new" && tuneDrop.clipId === track.clip.id && (
+                {tuneDrop && dropOn && (
                   <div
                     className="track__drop"
                     style={{
@@ -493,8 +788,7 @@ export function Timeline({
                       left: Math.min(
                         Math.max(
                           timeToX(
-                            track.offset +
-                              (tuneDrop.kind === "after" ? track.clip.durationSecs : 0),
+                            dropOn.offset + (tuneDrop.kind === "after" ? dropOn.clip.durationSecs : 0),
                             view,
                             laneWidth,
                           ),
@@ -506,6 +800,51 @@ export function Timeline({
                   />
                 )}
               </div>
+              {laneParam && (
+                <>
+                  <div className="automation__head" onPointerDown={(event) => event.stopPropagation()}>
+                    {!collapsed && (
+                      <>
+                        <select
+                          value={laneParam}
+                          onChange={(event) =>
+                            setAutomation((open) => ({ ...open, [lead]: event.target.value as AutomationParam }))
+                          }
+                          aria-label={`Setting to automate on ${track.clip.name}`}
+                          title={AUTOMATION_PARAMS.find((p) => p.param === laneParam)?.hint}
+                        >
+                          {AUTOMATION_PARAMS.map(({ param, label }) => (
+                            <option key={param} value={param}>
+                              {label}
+                              {automatedParams(track.fx).includes(param) ? " •" : ""}
+                            </option>
+                          ))}
+                        </select>
+                        <button
+                          type="button"
+                          className="btn btn--small"
+                          disabled={!automatedParams(track.fx).includes(laneParam)}
+                          onClick={() => onTracksChange(ids, { fx: withLane(track.fx, laneParam, []) })}
+                          title="Remove every point on this lane"
+                        >
+                          Clear
+                        </button>
+                        <span className="automation__hint">Click to add · drag · double-click to remove</span>
+                      </>
+                    )}
+                  </div>
+                  <AutomationLane
+                    track={track}
+                    param={laneParam}
+                    view={view}
+                    width={laneWidth}
+                    height={LANE_HEIGHT - 1}
+                    color={colors.peak}
+                    beat={beat}
+                    onChange={(fx) => onTracksChange(ids, { fx })}
+                  />
+                </>
+              )}
             </div>
           );
         })}
@@ -516,7 +855,34 @@ export function Timeline({
           <canvas
             ref={gridRef}
             className="timeline__grid"
-            style={{ top: RULER_HEIGHT, height: gridHeight }}
+            style={{ top: headerHeight, height: gridHeight }}
+          />
+        )}
+        {markers.map((marker) => {
+          if (marker.startSecs < view.start || marker.startSecs > view.end) return null;
+          return (
+            <div
+              key={marker.id}
+              className="timeline__marker-line"
+              style={{
+                top: headerHeight,
+                transform: `translateX(${timeToX(marker.startSecs, view, laneWidth)}px)`,
+                background: sectionColor(marker.name),
+              }}
+            />
+          );
+        })}
+        {loop && loopEnabled && loop.end > view.start && loop.start < view.end && (
+          <div
+            className="timeline__loop-shade"
+            style={{
+              top: headerHeight,
+              left: Math.max(0, timeToX(loop.start, view, laneWidth)),
+              width: Math.max(
+                0,
+                Math.min(laneWidth, timeToX(loop.end, view, laneWidth)) - Math.max(0, timeToX(loop.start, view, laneWidth)),
+              ),
+            }}
           />
         )}
         {hoverX !== null && (
@@ -535,6 +901,150 @@ export function Timeline({
         onPointerMove={(event) => event.stopPropagation()}
         onDoubleClick={resetHeaderWidth}
       />
+    </div>
+  );
+}
+
+/**
+ * Beat mode: the bar along the top of a track's clip that drags it along the
+ * timeline. While it moves it shows the gap to the track before it.
+ */
+function TrackGrip({
+  track,
+  view,
+  laneWidth,
+  color,
+  moving,
+  picked,
+  focused,
+  bpm,
+}: {
+  track: Track;
+  view: ViewRange;
+  laneWidth: number;
+  color: string;
+  moving: Moving | null;
+  picked: boolean;
+  /** On a shared row, the copy the row's header is showing. */
+  focused: boolean;
+  bpm: number;
+}) {
+  const start = timeToX(track.offset, view, laneWidth);
+  const end = timeToX(track.offset + track.clip.durationSecs, view, laneWidth);
+  const left = Math.max(start, 0);
+  const right = Math.min(end, laneWidth);
+  if (right <= left) return null;
+  const snapped = moving?.snappedTo === "edge" ? " · snapped to beat edge" : moving?.snappedTo === "grid" ? " · on the grid" : "";
+  return (
+    <>
+      <div
+        className={`track__grip${moving ? " track__grip--moving" : ""}${picked ? " track__grip--picked" : ""}${
+          focused ? " track__grip--focused" : ""
+        }`}
+        style={{ left, width: right - left, height: GRIP_HEIGHT, borderColor: color }}
+        data-clip-id={track.clip.id}
+        title="Drag to move this beat; it snaps to the grid and to other beats (Shift-drag places it freely). Click to pick it, Shift-click to pick several, then drag or use ←/→ to move them together"
+      >
+        <span className="track__grip-name">{track.clip.name}</span>
+      </div>
+      {moving && (
+        <div className="track__gap" style={{ left: Math.min(Math.max(start, 0), Math.max(0, laneWidth - 180)), top: GRIP_HEIGHT + 4 }}>
+          {moving.gap === null ? "first beat" : `gap ${formatGap(moving.gap, bpm)}`}
+          {" · "}
+          {formatShift(moving.shift, bpm)}
+          {snapped}
+        </div>
+      )}
+    </>
+  );
+}
+
+/**
+ * Beat mode: the gap between a beat and the copy of its pattern before it,
+ * drawn across the empty stretch ahead of it. Click it to type an exact gap;
+ * this beat and the copies after it move to make it so.
+ */
+function GapLabel({
+  track,
+  tracks,
+  view,
+  laneWidth,
+  bpm,
+  onMoveTracks,
+}: {
+  track: Track;
+  tracks: Track[];
+  view: ViewRange;
+  laneWidth: number;
+  bpm: number;
+  onMoveTracks: (offsets: Map<number, number>) => void;
+}) {
+  const [draft, setDraft] = useState<string | null>(null);
+  const [invalid, setInvalid] = useState(false);
+  const gap = gapBefore(track.offset, gapNeighbours(track, tracks));
+  if (gap === null || (gap < 1e-6 && draft === null)) return null;
+
+  const from = timeToX(track.offset - gap, view, laneWidth);
+  const to = timeToX(track.offset, view, laneWidth);
+  const left = Math.max(from, 0);
+  const right = Math.min(to, laneWidth);
+  if (right <= left && draft === null) return null;
+
+  const commitGap = () => {
+    if (draft === null) return;
+    const wanted = parseGap(draft, bpm);
+    if (wanted === null) {
+      setInvalid(true);
+      return;
+    }
+    const delta = wanted - gap;
+    // This beat and every later copy of its pattern move together, keeping their own gaps.
+    const later = tracks.filter((t) => t.patternId === track.patternId && t.offset >= track.offset - 1e-6);
+    if (Math.abs(delta) > 1e-6) onMoveTracks(shiftGroup(new Map(later.map((t) => [t.clip.id, t.offset])), delta));
+    setDraft(null);
+    setInvalid(false);
+  };
+
+  return (
+    <div
+      className="track__gap-span"
+      style={{ left, width: Math.max(right - left, 0), top: 0, height: GRIP_HEIGHT }}
+      onPointerDown={(event) => event.stopPropagation()}
+    >
+      {draft === null ? (
+        <button
+          type="button"
+          className="track__gap-label"
+          onClick={() => setDraft(formatGap(gap, bpm))}
+          title="Gap since the last copy of this beat. Click to type an exact one, such as 2 bars or 3 beats"
+        >
+          ↔ {formatGap(gap, bpm)}
+        </button>
+      ) : (
+        <input
+          className={`track__gap-input${invalid ? " track__gap-input--invalid" : ""}`}
+          value={draft}
+          autoFocus
+          onFocus={(event) => event.currentTarget.select()}
+          onChange={(event) => {
+            setDraft(event.target.value);
+            setInvalid(false);
+          }}
+          onBlur={() => {
+            setDraft(null);
+            setInvalid(false);
+          }}
+          onKeyDown={(event) => {
+            if (event.key === "Enter") commitGap();
+            if (event.key === "Escape") {
+              setDraft(null);
+              setInvalid(false);
+            }
+          }}
+          aria-label="Gap before this beat, such as 2 bars or 3 beats"
+          title="Such as 2 bars, 1 bar 2 beats, or 3 (beats). Enter to set, Esc to cancel"
+        />
+      )}
     </div>
   );
 }

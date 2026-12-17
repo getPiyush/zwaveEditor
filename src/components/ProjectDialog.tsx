@@ -12,6 +12,7 @@ import {
 import { isCancelled, runJob } from "../state/jobs";
 import type {
   ImportedBeats,
+  Marker,
   OpenedProject,
   ProjectSummary,
   SavedPattern,
@@ -27,6 +28,8 @@ interface Props {
   patterns: SavedPattern[];
   /** The stems the tracks are made of, saved with their own tracks. */
   stems: Stem[];
+  /** The song's section markers, saved with it. */
+  markers: Marker[];
   /** The project this session was last saved as or opened from, if any. */
   currentName: string | null;
   workspace: WorkspaceInfo | null;
@@ -51,6 +54,7 @@ export function ProjectDialog({
   tracks,
   patterns,
   stems,
+  markers,
   currentName,
   workspace,
   onWorkspaceChange,
@@ -93,7 +97,7 @@ export function ProjectDialog({
     setError(null);
     setResult(null);
     try {
-      const folder = await runJob(`Saving ${trimmed}`, (job) => saveProject(trimmed, tracks, patterns, stems, job));
+      const folder = await runJob(`Saving ${trimmed}`, (job) => saveProject(trimmed, tracks, patterns, stems, markers, job));
       // The folder is named after the project, minus anything a path cannot hold.
       onSaved(folder.split(/[\\/]/).pop() ?? trimmed);
       setResult(`Saved to ${folder}`);

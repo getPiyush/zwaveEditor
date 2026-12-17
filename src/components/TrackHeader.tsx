@@ -18,12 +18,21 @@ interface Props {
   onRename: (name: string) => void;
   /** Beat mode, for tracks made in the pattern editor. */
   onEditPattern?: () => void;
+  /** Beat mode, for tracks made in the pattern editor: places the beat once more. */
+  onDuplicateBeat?: () => void;
   /** Beat mode, for audio tracks: opens the beat generator on this one as the vocal. */
   onGenerateBeat?: () => void;
   /** For stem tracks: opens the stem to work on the tracks inside it. */
   onOpenStem?: () => void;
+  /** Shows or hides the track's automation lane. */
+  onToggleAutomation?: () => void;
+  automationOpen?: boolean;
+  /** Whether the track has any automation, so the button can say so. */
+  automated?: boolean;
   /** Beat mode's tempo, so delay times can land on the grid. */
   bpm?: number;
+  /** How many copies of the beat share this row; settings apply to them all. */
+  copies?: number;
 }
 
 export function TrackHeader({
@@ -36,9 +45,14 @@ export function TrackHeader({
   onRemove,
   onRename,
   onEditPattern,
+  onDuplicateBeat,
   onGenerateBeat,
   onOpenStem,
+  onToggleAutomation,
+  automationOpen = false,
+  automated = false,
   bpm,
+  copies = 1,
 }: Props) {
   const { clip } = track;
   // The FX button, while its panel is open.
@@ -198,6 +212,17 @@ export function TrackHeader({
             ▦
           </button>
         )}
+        {onDuplicateBeat && (
+          <button
+            type="button"
+            className="track__icon track__pattern"
+            onClick={onDuplicateBeat}
+            title="Add this beat again, right after it. Drag its bar in the lane to set the gap"
+            aria-label={`Add ${clip.name} again`}
+          >
+            ⊕
+          </button>
+        )}
         {onGenerateBeat && (
           <button
             type="button"
@@ -207,6 +232,20 @@ export function TrackHeader({
             aria-label={`Generate a beat for ${clip.name}`}
           >
             ✦
+          </button>
+        )}
+        {onToggleAutomation && (
+          <button
+            type="button"
+            className={`track__icon track__automation${automated ? " track__automation--set" : ""}${
+              automationOpen ? " track__automation--open" : ""
+            }`}
+            onClick={onToggleAutomation}
+            title={automationOpen ? "Hide automation" : "Automate volume and filters over time"}
+            aria-label={`Automation for ${clip.name}`}
+            aria-pressed={automationOpen}
+          >
+            ∿
           </button>
         )}
         {onOpenStem && (
@@ -224,7 +263,7 @@ export function TrackHeader({
           type="button"
           className="track__icon track__remove"
           onClick={onRemove}
-          title="Remove track"
+          title={copies > 1 ? "Remove this copy (the one you last clicked on the row)" : "Remove track"}
           aria-label={`Remove ${clip.name}`}
         >
           ×
@@ -234,6 +273,17 @@ export function TrackHeader({
       <p className="track__meta">
         {formatTime(clip.durationSecs, 2)} · {formatSampleRate(clip.sampleRate)} ·{" "}
         {channelLayoutName(clip.channelCount)}
+        {copies > 1 && (
+          <>
+            {" "}
+            <span
+              className="track__copies"
+              title={`${copies} copies of this beat share the row. Volume, mute, solo and effects change them all; the name, start and × are for the copy you last clicked`}
+            >
+              ×{copies} copies
+            </span>
+          </>
+        )}
       </p>
 
       <div className="track__controls">

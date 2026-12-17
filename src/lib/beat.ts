@@ -7,8 +7,10 @@ import type {
   PatternSection,
   RowSound,
   SnapDivision,
+  StepDivision,
   SynthVoice,
 } from "../types";
+import { patchLabel, presetOf } from "./synthPatch";
 
 /** Everything here is 4/4: four beats to a bar, four sixteenths to a beat. */
 export const BEATS_PER_BAR = 4;
@@ -181,17 +183,40 @@ export function voiceInfo(voice: SynthVoice): VoiceInfo {
 }
 
 export function soundLabel(sound: RowSound): string {
+  if (sound.kind === "analog") return patchLabel(sound.patch);
   return sound.kind === "synth" ? voiceInfo(sound.voice).label : sound.name;
 }
 
 /** Whether the row's note control does anything. */
 export function rowIsTuned(row: PatternRow): boolean {
-  return row.sound.kind === "sample" || voiceInfo(row.sound.voice).tuned;
+  return row.sound.kind !== "synth" || voiceInfo(row.sound.voice).tuned;
+}
+
+/** How many slices a chopped loop has; 0 for any other row. */
+export function sliceCount(row: PatternRow): number {
+  return row.sound.kind === "sample" ? (row.sound.slices?.length ?? 0) : 0;
+}
+
+/** Whether a row plays a chopped loop, its steps picking slices rather than notes. */
+export function isChop(row: PatternRow): boolean {
+  return sliceCount(row) > 0;
+}
+
+/** A chop row's steps hold slices, not notes: drop them before it takes another sound. */
+export function unchopped(row: PatternRow): PatternRow {
+  return isChop(row) ? { ...row, note: 60, stepNotes: undefined } : row;
+}
+
+/** What a step's note reads as: a note name, or on a chop row the slice ("S3"). */
+export function rowNoteName(row: PatternRow, note: number): string {
+  return isChop(row) ? `S${Math.round(note) + 1}` : noteName(note);
 }
 
 /** The note range offered for a row: each voice's natural register. */
 export function noteRange(row: PatternRow): [number, number] {
+  if (isChop(row)) return [0, sliceCount(row) - 1];
   if (row.sound.kind === "sample") return [36, 84];
+  if (row.sound.kind === "analog") return presetOf(row.sound.patch)?.range ?? [24, 96];
   return voiceInfo(row.sound.voice).range;
 }
 
@@ -211,9 +236,72 @@ export function transposeRow(row: PatternRow, semitones: number): Pick<PatternRo
 /** How long a row can run before it loops. Eight bars fits the preview loop. */
 export const ROW_BAR_OPTIONS = [1, 2, 4, 8] as const;
 
+/** The grids a row's steps can sit on. */
+export const DIVISIONS: { id: StepDivision; label: string; perBeat: number; title: string }[] = [
+  { id: "sixteenth", label: "1/16", perBeat: 4, title: "Sixteenth notes: 16 steps a bar" },
+  { id: "thirtySecond", label: "1/32", perBeat: 8, title: "Thirty-second notes: 32 steps a bar, for hat rolls and fast fills" },
+  { id: "sixteenthTriplet", label: "1/16T", perBeat: 6, title: "Sixteenth triplets: 24 steps a bar, for trap hats and rolls" },
+  { id: "eighthTriplet", label: "1/8T", perBeat: 3, title: "Eighth triplets: 12 steps a bar, for shuffles and a 12/8 feel" },
+];
+
+/** How many of a row's steps make a beat. */
+export function stepsPerBeat(row: Pick<PatternRow, "division">): number {
+  return DIVISIONS.find((d) => d.id === (row.division ?? "sixteenth"))?.perBeat ?? 4;
+}
+
+/** How many of a row's steps make a bar. */
+export function stepsPerBar(row: Pick<PatternRow, "division">): number {
+  return BEATS_PER_BAR * stepsPerBeat(row);
+}
+
 /** How many bars a row runs before it comes round again. */
 export function rowBars(row: PatternRow): number {
-  return Math.max(1, Math.ceil(row.steps.length / STEPS_PER_BAR));
+  return Math.max(1, Math.ceil(row.steps.length / stepsPerBar(row)));
+}
+
+/**
+ * Moves a row onto another grid, keeping its length in bars. Each lit step
+ * goes to the nearest step of the new grid, carrying its note, velocity and
+ * slide; `moved` counts those that had to shift in time, `dropped` those that
+ * landed on a step already taken.
+ */
+export function changeDivision(
+  row: PatternRow,
+  division: StepDivision,
+): {
+  changes: Pick<PatternRow, "division" | "steps" | "stepNotes" | "velocities" | "slides">;
+  moved: number;
+  dropped: number;
+} {
+  const fromPerBeat = stepsPerBeat(row);
+  const toPerBeat = stepsPerBeat({ division });
+  const length = rowBars(row) * BEATS_PER_BAR * toPerBeat;
+  const steps = Array<boolean>(length).fill(false);
+  const stepNotes = row.stepNotes ? Array<number | null>(length).fill(null) : undefined;
+  const velocities = row.velocities ? Array<number | null>(length).fill(null) : undefined;
+  const slides = row.slides ? Array<boolean>(length).fill(false) : undefined;
+  let moved = 0;
+  let dropped = 0;
+  row.steps.forEach((on, i) => {
+    if (!on) return;
+    const exact = (i / fromPerBeat) * toPerBeat;
+    const to = Math.round(exact) % length;
+    if (Math.abs(exact - Math.round(exact)) > 1e-9) moved += 1;
+    if (steps[to]) {
+      dropped += 1;
+      return;
+    }
+    steps[to] = true;
+    if (stepNotes) stepNotes[to] = row.stepNotes?.[i] ?? null;
+    if (velocities) velocities[to] = row.velocities?.[i] ?? null;
+    if (slides) slides[to] = row.slides?.[i] ?? false;
+  });
+  return {
+    // The usual grid isn't written out, so older patterns compare equal.
+    changes: { division: division === "sixteenth" ? undefined : division, steps, stepNotes, velocities, slides },
+    moved,
+    dropped,
+  };
 }
 
 /** The most bars any row in the pattern runs before looping. */
@@ -225,14 +313,21 @@ export function longestRowBars(pattern: Pattern): number {
  * Makes a row `bars` long. Growing it repeats what is there, so the new bars
  * start as copies to change; shrinking it drops the bars past the end.
  */
-export function resizeRow(row: PatternRow, bars: number): Pick<PatternRow, "steps" | "stepNotes"> {
-  const length = bars * STEPS_PER_BAR;
+export function resizeRow(
+  row: PatternRow,
+  bars: number,
+): Pick<PatternRow, "steps" | "stepNotes" | "velocities" | "slides"> {
+  const length = bars * stepsPerBar(row);
   const from = row.steps.length || 1;
   const steps = Array.from({ length }, (_, i) => row.steps[i % from] ?? false);
   const stepNotes = row.stepNotes
     ? Array.from({ length }, (_, i) => row.stepNotes?.[i % from] ?? null)
     : undefined;
-  return { steps, stepNotes };
+  const velocities = row.velocities
+    ? Array.from({ length }, (_, i) => row.velocities?.[i % from] ?? null)
+    : undefined;
+  const slides = row.slides ? Array.from({ length }, (_, i) => row.slides?.[i % from] ?? false) : undefined;
+  return { steps, stepNotes, velocities, slides };
 }
 
 /**
@@ -358,7 +453,7 @@ export function loadBeat(): BeatSettings {
       snap: SNAP_OPTIONS.some((o) => o.value === stored.snap)
         ? (stored.snap as SnapDivision)
         : DEFAULT_BEAT.snap,
-      masterGain: Math.min(1.5, Math.max(0, Number(stored.masterGain ?? 1) || 0)),
+      masterGain: Math.min(4, Math.max(0, Number(stored.masterGain ?? 1) || 0)),
       limiter: stored.limiter ?? DEFAULT_BEAT.limiter,
     };
   } catch {

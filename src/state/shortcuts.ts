@@ -2,7 +2,7 @@ import { useEffect } from "react";
 
 import { blockedByPrompt, runCommand, type CommandId } from "./commands";
 import { hide, useDialogs } from "./dialogs";
-import { arrowSelect } from "./editing";
+import { arrowSelect, nudgePickedBeats } from "./editing";
 
 export const IS_MAC = typeof navigator !== "undefined" && /Mac|iPhone|iPad/.test(navigator.userAgent);
 
@@ -47,12 +47,17 @@ export const SHORTCUTS: Shortcut[] = [
   { keys: ["0"], description: "Fit the whole session", command: "fit" },
   {
     keys: ["ArrowLeft", "ArrowRight"],
-    description: "Select from the playhead (Shift for bigger steps)",
-    command: (event) => arrowSelect(event.key === "ArrowLeft" ? -1 : 1, event.shiftKey),
+    description: "Move the picked beats, or select from the playhead (Shift for bigger steps)",
+    command: (event) => {
+      const direction = event.key === "ArrowLeft" ? -1 : 1;
+      return nudgePickedBeats(direction, event.shiftKey) || arrowSelect(direction, event.shiftKey);
+    },
   },
   { keys: ["Home"], description: "Go to the start", command: "go-start" },
   { keys: ["End"], description: "Go to the end", command: "go-end" },
   { keys: ["r", "R"], description: "Record…", command: "record" },
+  { keys: ["l"], shift: false, description: "Loop on or off (loops the selection or the playhead's section if nothing is marked)", command: "loop" },
+  { keys: ["L"], shift: true, description: "Loop the selection, or the section or bar at the playhead", command: "loop-here" },
 ];
 
 function onKeyDown(event: KeyboardEvent) {

@@ -6,7 +6,8 @@ import { redo, undo } from "../../state/editing";
 import { useRedoLabel, useUndoLabel } from "../../state/history";
 import { togglePlay, stopPlayback } from "../../state/playback";
 import { closeEverything, quickSave } from "../../state/project";
-import { useCanSave, useDuration, useInsideStem, useSession } from "../../state/session";
+import { addTransition, useCanSave, useDuration, useInsideStem, useSession } from "../../state/session";
+import { transitionChoice } from "../../lib/transition";
 import { shortcutLabel } from "../../state/shortcuts";
 import { playhead, useTransport } from "../../state/transport";
 import { fitAll, zoomBy } from "../../state/view";
@@ -16,6 +17,11 @@ import { SessionMenu } from "../SessionMenu";
 import { PauseIcon, PlayIcon, StopIcon } from "../TransportBar";
 
 /** The session's top bar: the menu, play and stop, zoom, the mode, and beat mode's tools. */
+const addTransitionById = (id: string) => {
+  const choice = transitionChoice(id);
+  if (choice) void addTransition(choice);
+};
+
 export function SessionHeader() {
   const beat = useBeatSettings();
   const mode = useBeat((s) => s.mode);
@@ -218,8 +224,11 @@ export function SessionHeader() {
             patterns={patterns}
             onChange={changeBeat}
             onNewPattern={openNewPattern}
+            onTemplates={() => show("templates")}
             onOpenPattern={openSavedPattern}
             onMakeStem={trackCount > 0 && !mixingStem ? () => show("makeStem") : undefined}
+            onAddTransition={addTransitionById}
+            canMeasure={trackCount > 0}
           />
         </>
       )}

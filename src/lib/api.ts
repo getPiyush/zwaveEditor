@@ -7,8 +7,10 @@ import type { MenuItemState } from "../bindings/MenuItemState";
 import type { ProjectTrackSetting } from "../bindings/ProjectTrackSetting";
 import type { StemSetting } from "../bindings/StemSetting";
 import type { TrackSetting } from "../bindings/TrackSetting";
+import type { TransitionKind } from "../bindings/TransitionKind";
 import type { RecoveryInfo } from "../bindings/RecoveryInfo";
 import type { VoiceChain } from "../bindings/VoiceChain";
+import { withTempo } from "./fx";
 import type { ErrorKind } from "../bindings/ErrorKind";
 import { CommandError, isErrorData } from "./errors";
 import { isRunningInTauri } from "./tauri";
@@ -31,6 +33,8 @@ import type {
   ClipInfo,
   ExportFormat,
   InputDeviceInfo,
+  LoudnessReading,
+  LoudnessReport,
   MasterBus,
   Pattern,
   PeakData,
@@ -50,6 +54,7 @@ import type {
   VocalAnalysis,
   VocalPreview,
   WorkspaceInfo,
+  Marker,
 } from "../types";
 
 /**
@@ -133,7 +138,7 @@ function mixSettings(tracks: Track[]): TrackSetting[] {
     gain: track.gain,
     muted: track.muted || !track.inMaster || (anySoloed && !track.soloed),
     offsetSecs: track.offset,
-    fx: track.fx ?? null,
+    fx: withTempo(track.fx),
   }));
 }
 
@@ -257,6 +262,11 @@ export function transportPause(): Promise<void> {
 
 export function transportSeek(seconds: number): Promise<void> {
   return invoke("transport_seek", { seconds });
+}
+
+/** Sets the stretch playback loops round, or null for no loop. */
+export function transportSetLoop(region: { start: number; end: number } | null): Promise<void> {
+  return invoke("transport_set_loop", { start: region?.start ?? null, end: region?.end ?? null });
 }
 
 export function transportState(): Promise<TransportState> {
@@ -385,6 +395,26 @@ export function adjustTime(
   });
 }
 
+/** Makes the range `factor` times as long, keeping its pitch. */
+export function stretchRange(clipId: number, start: number, end: number, factor: number, job?: number): Promise<ClipInfo> {
+  return invoke<ClipInfo>("stretch_range", { clipId, startSecs: start, endSecs: end, factor, job: job ?? null });
+}
+
+/** Moves the range's pitch by `semitones`, keeping its length. */
+export function shiftPitch(clipId: number, start: number, end: number, semitones: number, job?: number): Promise<ClipInfo> {
+  return invoke<ClipInfo>("shift_pitch", { clipId, startSecs: start, endSecs: end, semitones, job: job ?? null });
+}
+
+/** Where the hits in the range start, in seconds from its start; the first is always 0. */
+export function detectOnsets(clipId: number, start: number, end: number, sensitivity: number): Promise<number[]> {
+  return invoke<number[]>("detect_onsets", { clipId, startSecs: start, endSecs: end, sensitivity });
+}
+
+/** Saves the range as a sound file pattern rows can play. */
+export function saveRangeAsSample(clipId: number, start: number, end: number, name: string): Promise<RecordedSample> {
+  return invoke<RecordedSample>("save_range_as_sample", { clipId, startSecs: start, endSecs: end, name });
+}
+
 export function reverseRange(clipId: number, start: number, end: number): Promise<ClipInfo> {
   return invoke<ClipInfo>("reverse_range", { clipId, startSecs: start, endSecs: end });
 }
@@ -469,6 +499,7 @@ export function saveProject(
   tracks: Track[],
   patterns: SavedPattern[],
   stems: Stem[] = [],
+  markers: Marker[] = [],
   job?: number,
 ): Promise<string> {
   return invoke<string>("save_project", {
@@ -476,6 +507,7 @@ export function saveProject(
     tracks: stagedTracks(tracks),
     patterns,
     stems: stagedStems(stems),
+    markers,
     job: job ?? null,
   });
 }
@@ -489,12 +521,14 @@ export function autosaveSession(
   tracks: Track[],
   patterns: SavedPattern[],
   stems: Stem[] = [],
+  markers: Marker[] = [],
 ): Promise<void> {
   return invoke("autosave_session", {
     projectName,
     tracks: stagedTracks(tracks),
     patterns,
     stems: stagedStems(stems),
+    markers,
   });
 }
 
@@ -610,6 +644,34 @@ export function closeWindow(): Promise<void> {
   return getCurrentWindow().destroy();
 }
 
+/** The loudness of what is playing, as the audio callback last measured it. */
+export function transportMeter(): Promise<LoudnessReading> {
+  return invoke<LoudnessReading>("transport_meter");
+}
+
+/** Starts the live integrated loudness, range and peaks over. */
+export function transportResetMeter(): Promise<void> {
+  return invoke("transport_reset_meter");
+}
+
+/**
+ * Measures the whole master mix as the master export would write it. With a
+ * `target` in LUFS, also finds the master gain that reaches it.
+ */
+export function measureLoudness(
+  tracks: Track[],
+  master: MasterBus,
+  target?: number,
+  job?: number,
+): Promise<LoudnessReport> {
+  return invoke<LoudnessReport>("measure_loudness", {
+    tracks: mixSettings(tracks),
+    master,
+    target: target ?? null,
+    job: job ?? null,
+  });
+}
+
 /** Gain and limiter on the summed mix. Unity gain with no limiter is the original sound. */
 export function setMaster(master: MasterBus): Promise<void> {
   return invoke("set_master", { master });
@@ -618,6 +680,11 @@ export function setMaster(master: MasterBus): Promise<void> {
 /** Renders a step pattern into a new clip on the Rust side. */
 export function renderPattern(pattern: Pattern, name: string, job?: number): Promise<ClipInfo> {
   return invoke<ClipInfo>("render_pattern", { pattern, name, job: job ?? null });
+}
+
+/** Renders a snare roll, riser, downlifter or impact at a tempo into a new clip. */
+export function renderTransition(kind: TransitionKind, bars: number, bpm: number, name: string): Promise<ClipInfo> {
+  return invoke<ClipInfo>("render_transition", { kind, bars, bpm, name });
 }
 
 /** Loops a pattern on its own, outside the timeline. Call again to update it in place. */

@@ -1,7 +1,8 @@
 import { create } from "zustand";
 
-import { repeatRange } from "../lib/api";
-import { gridSeconds } from "../lib/beat";
+import { repeatRange, reverseRange } from "../lib/api";
+import { barSeconds, beatSeconds, gridSeconds } from "../lib/beat";
+import { shiftGroup } from "../lib/clipSnap";
 import type { NewTrackSource, ProjectItem, Selection, Track } from "../types";
 import { useBeat } from "./beat";
 import {
@@ -12,6 +13,7 @@ import {
   editSelection,
   insertFile,
   makeStem as makeStemInSession,
+  moveTracks,
   openPaths,
   pasteInto,
   removeTrack,
@@ -35,6 +37,8 @@ interface EditingState {
    */
   filler: boolean;
   fillerGapDraft: string;
+  /** Beat mode: tracks picked by their bars, to move together by drag or arrow keys. */
+  pickedBeats: number[];
 }
 
 export const useEditing = create<EditingState>(() => ({
@@ -43,6 +47,7 @@ export const useEditing = create<EditingState>(() => ({
   clipboard: null,
   filler: false,
   fillerGapDraft: "0",
+  pickedBeats: [],
 }));
 
 const get = useEditing.getState;
@@ -87,6 +92,33 @@ export function resetArrowSelect() {
 
 export function setSelection(selection: Selection | null) {
   set({ selection });
+}
+
+/** Picks one beat, or with `add` adds it to the picked ones or takes it out. */
+export function pickBeat(clipId: number, add: boolean) {
+  const { pickedBeats } = get();
+  if (!add) set({ pickedBeats: [clipId] });
+  else if (pickedBeats.includes(clipId)) set({ pickedBeats: pickedBeats.filter((id) => id !== clipId) });
+  else set({ pickedBeats: [...pickedBeats, clipId] });
+}
+
+export function clearPickedBeats() {
+  if (get().pickedBeats.length > 0) set({ pickedBeats: [] });
+}
+
+/**
+ * ←/→ move the picked beats together: one snap step (one beat with snap off),
+ * or a bar with Shift. Returns false when none are picked, so the arrows go
+ * on selecting as before.
+ */
+export function nudgePickedBeats(direction: -1 | 1, big: boolean): boolean {
+  const { mode, beat } = useBeat.getState();
+  const { tracks } = useSession.getState();
+  const picked = tracks.filter((t) => get().pickedBeats.includes(t.clip.id));
+  if (mode !== "beat" || picked.length === 0) return false;
+  const step = big ? barSeconds(beat.bpm) : (gridSeconds(beat.snap, beat.bpm) ?? beatSeconds(beat.bpm));
+  moveTracks(shiftGroup(new Map(picked.map((t) => [t.clip.id, t.offset])), direction * step));
+  return true;
 }
 
 export function setActiveClipId(activeClipId: number | null) {
@@ -207,6 +239,17 @@ export async function repeatSelection(count: number) {
     set({ selection: null });
   } catch {
     // The dialog stays open; nothing changed.
+  }
+}
+
+/** Plays the selection backwards; it stays selected, to hear it or undo it. */
+export async function reverseSelection() {
+  const { selection } = get();
+  if (!selection) return;
+  try {
+    clipEdited(await reverseRange(selection.clipId, selection.start, selection.end), "Reverse");
+  } catch (err) {
+    setError(err instanceof Error ? err.message : String(err));
   }
 }
 

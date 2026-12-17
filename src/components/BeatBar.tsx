@@ -3,7 +3,15 @@ import { useState } from "react";
 import { clampBpm, formatBarBeat, MAX_BPM, MIN_BPM, SNAP_OPTIONS } from "../lib/beat";
 import type { Playhead } from "../lib/playhead";
 import type { BeatSettings, SavedPattern, SnapDivision } from "../types";
+import { TRANSITIONS } from "../lib/transition";
+import { dbToGain, gainToDb } from "../lib/loudness";
+import { loadSnapTick, setSnapTick } from "../lib/snapTick";
+import { LoudnessMeter } from "./LoudnessMeter";
 import { PlayheadText } from "./PlayheadText";
+
+/** The master slider's range, in dB; its far left is silence. */
+const MASTER_MIN_DB = -30;
+const MASTER_MAX_DB = 12;
 
 interface Props {
   settings: BeatSettings;
@@ -11,9 +19,15 @@ interface Props {
   patterns: SavedPattern[];
   onChange: (changes: Partial<BeatSettings>) => void;
   onNewPattern: () => void;
+  /** Opens the genre templates. */
+  onTemplates: () => void;
   onOpenPattern: (id: string) => void;
   /** Opens the stem maker; missing while there are no tracks to make one of. */
   onMakeStem?: () => void;
+  /** Adds a snare roll, riser, downlifter or impact around the playhead (by its id in `TRANSITIONS`). */
+  onAddTransition: (id: string) => void;
+  /** Whether the session has anything for the loudness meter to measure. */
+  canMeasure: boolean;
 }
 
 /** Beat mode's toolbar: tempo, snap, the pattern maker, and the master bus. */
@@ -23,11 +37,20 @@ export function BeatBar({
   patterns,
   onChange,
   onNewPattern,
+  onTemplates,
   onOpenPattern,
   onMakeStem,
+  onAddTransition,
+  canMeasure,
 }: Props) {
   // What is typed into the tempo field, until it is committed.
   const [bpmDraft, setBpmDraft] = useState<string | null>(null);
+  // The tick heard when a dragged beat snaps into place.
+  const [tick, setTick] = useState(loadSnapTick);
+  const toggleTick = () => {
+    setSnapTick(!tick);
+    setTick(!tick);
+  };
 
   const commitBpm = () => {
     if (bpmDraft === null) return;
@@ -36,7 +59,7 @@ export function BeatBar({
     setBpmDraft(null);
   };
 
-  const gainDb = settings.masterGain > 0 ? 20 * Math.log10(settings.masterGain) : -Infinity;
+  const gainDb = gainToDb(settings.masterGain);
 
   return (
     <div className="beatbar">
@@ -79,6 +102,16 @@ export function BeatBar({
           ))}
         </select>
       </label>
+      <button
+        type="button"
+        className={`beatbar__tick${tick ? " beatbar__tick--on" : ""}`}
+        onClick={toggleTick}
+        aria-pressed={tick}
+        title={tick ? "Snap sound on: a quiet tick when a dragged beat snaps into place. Click to turn it off" : "Snap sound off. Click to hear a quiet tick when a dragged beat snaps into place"}
+        aria-label="Snap sound"
+      >
+        {tick ? "🔉" : "🔇"}
+      </button>
 
       <span className="beatbar__divider" aria-hidden="true" />
 
@@ -90,6 +123,14 @@ export function BeatBar({
 
       <button type="button" className="beatbar__new" onClick={onNewPattern}>
         + New pattern
+      </button>
+      <button
+        type="button"
+        className="beatbar__new beatbar__templates"
+        onClick={onTemplates}
+        title="Start a whole song from a genre template: house, techno, trance, dubstep or drum & bass"
+      >
+        ★ Templates
       </button>
 
       {patterns.length > 0 && <span className="beatbar__divider" aria-hidden="true" />}
@@ -123,6 +164,28 @@ export function BeatBar({
         ⧉ Make stem
       </button>
 
+      <span className="beatbar__divider" aria-hidden="true" />
+
+      <select
+        value=""
+        onChange={(event) => onAddTransition(event.target.value)}
+        title="Add a snare roll or riser that builds into the playhead, or an impact or downlifter that lands on it. Put the playhead on the drop first."
+        aria-label="Add a transition"
+      >
+        <option value="" disabled hidden>
+          ⇗ Transitions
+        </option>
+        {TRANSITIONS.map(({ group, choices }) => (
+          <optgroup key={group} label={group}>
+            {choices.map((choice) => (
+              <option key={choice.id} value={choice.id}>
+                {choice.label}
+              </option>
+            ))}
+          </optgroup>
+        ))}
+      </select>
+
       <div className="beatbar__spacer" />
 
       <span className="beatbar__divider" aria-hidden="true" />
@@ -131,11 +194,14 @@ export function BeatBar({
         <span className="beatbar__label">Master</span>
         <input
           type="range"
-          min={0}
-          max={1.5}
-          step={0.01}
-          value={settings.masterGain}
-          onChange={(event) => onChange({ masterGain: Number(event.target.value) })}
+          min={MASTER_MIN_DB}
+          max={MASTER_MAX_DB}
+          step={0.1}
+          value={Math.max(MASTER_MIN_DB, Math.min(MASTER_MAX_DB, gainDb))}
+          onChange={(event) => {
+            const db = Number(event.target.value);
+            onChange({ masterGain: db <= MASTER_MIN_DB ? 0 : dbToGain(db) });
+          }}
           onDoubleClick={() => onChange({ masterGain: 1 })}
           title="Master volume — double-click for 0 dB"
           aria-label="Master volume"
@@ -155,6 +221,10 @@ export function BeatBar({
         />
         Limiter
       </label>
+
+      <span className="beatbar__divider" aria-hidden="true" />
+
+      <LoudnessMeter settings={settings} canMeasure={canMeasure} onChange={onChange} />
     </div>
   );
 }

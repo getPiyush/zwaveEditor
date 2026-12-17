@@ -1,7 +1,7 @@
 import { useEffect, useRef } from "react";
 
 import { autosaveSession, clearRecovery } from "./api";
-import type { SavedPattern, Stem, Track } from "../types";
+import type { Marker, SavedPattern, Stem, Track } from "../types";
 
 /** How often unsaved work is written to the recovery folder, at most. */
 export const AUTOSAVE_MS = 15_000;
@@ -10,6 +10,7 @@ interface Options {
   tracks: Track[];
   patterns: SavedPattern[];
   stems: Stem[];
+  markers: Marker[];
   projectName: string | null;
   /** Changes whenever anything a project records changes. */
   snapshot: string;
@@ -49,11 +50,11 @@ export function useAutosave(options: Options) {
   useEffect(() => {
     if (!enabled) return;
     const timer = window.setInterval(async () => {
-      const { tracks, patterns, stems, projectName, snapshot, hasUnsavedWork } = latest.current;
+      const { tracks, patterns, stems, markers, projectName, snapshot, hasUnsavedWork } = latest.current;
       if (busy.current || !hasUnsavedWork || snapshot === written.current.snapshot) return;
       busy.current = true;
       try {
-        await autosaveSession(projectName, tracks, patterns, stems);
+        await autosaveSession(projectName, tracks, patterns, stems, markers);
         // Saved in the meantime? Then the copy just written is already stale.
         if (latest.current.hasUnsavedWork) {
           written.current = { snapshot, onDisk: true };

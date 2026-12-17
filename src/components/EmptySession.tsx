@@ -9,6 +9,8 @@ interface Props {
   importingName: string | null;
   /** Beat mode only: start a session from a step pattern, no files needed. */
   onNewPattern?: () => void;
+  /** Beat mode only: start a whole song from a genre template. */
+  onTemplates?: () => void;
 }
 
 /** What the session shows before it has any tracks. */
@@ -20,6 +22,7 @@ export function EmptySession({
   isImporting,
   importingName,
   onNewPattern,
+  onTemplates,
 }: Props) {
   return (
     <div className="empty">
@@ -65,6 +68,16 @@ export function EmptySession({
           <span className="empty__pattern-title">Start a beat</span>
           <span className="empty__pattern-hint">
             Program drums, 808s, piano, guitar and more on a step grid — no files needed
+          </span>
+        </button>
+      )}
+
+      {onTemplates && !isImporting && (
+        <button type="button" className="empty__pattern empty__template" onClick={onTemplates}>
+          <span className="empty__pattern-title">★ Start from a genre template</span>
+          <span className="empty__pattern-hint">
+            A whole song laid out — drums, bass, chords, sections and risers — in house, techno, trance, dubstep or
+            drum &amp; bass
           </span>
         </button>
       )}

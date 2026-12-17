@@ -1,7 +1,7 @@
 import { create } from "zustand";
 
 import { closeClip, redoEdit, renameClip, undoEdit } from "../lib/api";
-import type { ClipInfo, SavedPattern, Stem, Track } from "../types";
+import type { ClipInfo, Marker, SavedPattern, Stem, Track } from "../types";
 import { useSession } from "./session";
 
 /**
@@ -25,6 +25,8 @@ export interface SessionShape {
   tracks: Track[];
   patterns: SavedPattern[];
   stems: Stem[];
+  /** The song's section markers. */
+  markers: Marker[];
 }
 
 /** Which project the session is, and how it stood when last saved. */
@@ -89,11 +91,27 @@ const get = useHistory.getState;
 const set = useHistory.setState;
 
 export function shapeOf(state: SessionShape): SessionShape {
-  return { tracks: state.tracks, patterns: state.patterns, stems: state.stems };
+  return { tracks: state.tracks, patterns: state.patterns, stems: state.stems, markers: state.markers };
 }
 
 function sameShape(a: SessionShape, b: SessionShape): boolean {
-  return a.tracks === b.tracks && a.patterns === b.patterns && a.stems === b.stems;
+  return a.tracks === b.tracks && a.patterns === b.patterns && a.stems === b.stems && a.markers === b.markers;
+}
+
+/**
+ * Whether two shapes hold the same session, track by track, even if the track
+ * objects were remade along the way (a move and a move back).
+ */
+function sameContent(a: SessionShape, b: SessionShape): boolean {
+  if (sameShape(a, b)) return true;
+  if (a.patterns !== b.patterns || a.stems !== b.stems || a.markers !== b.markers) return false;
+  if (a.tracks.length !== b.tracks.length) return false;
+  return a.tracks.every((track, index) => {
+    const other = b.tracks[index];
+    if (track === other) return true;
+    const keys = new Set([...Object.keys(track), ...Object.keys(other)]);
+    return [...keys].every((key) => track[key as keyof Track] === other[key as keyof Track]);
+  });
 }
 
 function last<T>(list: T[]): T | undefined {
@@ -119,7 +137,9 @@ export function recordSession(
   const now = performance.now();
   const top = last(get().undo);
   if (key && top?.kind === "session" && top.key === key && now - top.at < COALESCE_MS && get().redo.length === 0) {
-    set({ undo: [...get().undo.slice(0, -1), { ...top, after, at: now }] });
+    // A drag that ends back where it began (Esc, say) leaves no step at all.
+    const rest = get().undo.slice(0, -1);
+    set({ undo: sameContent(top.before, after) ? rest : [...rest, { ...top, after, at: now }] });
     return;
   }
   push({ kind: "session", label, before, after, key, at: now, project });

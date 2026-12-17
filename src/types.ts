@@ -1,6 +1,9 @@
 // Types the UI and Rust exchange are generated from the Rust structs by ts-rs
 // (src/bindings, refreshed by `cargo test` in src-tauri), so the two sides
 // can't drift. What follows them here is the UI's own.
+import type { AutomationLane } from "./bindings/AutomationLane";
+import type { AutomationParam } from "./bindings/AutomationParam";
+import type { AutomationPoint } from "./bindings/AutomationPoint";
 import type { BeatTrack } from "./bindings/BeatTrack";
 import type { BeatsFile } from "./bindings/BeatsFile";
 import type { BitDepth } from "./bindings/BitDepth";
@@ -9,6 +12,7 @@ import type { ClipInfo } from "./bindings/ClipInfo";
 import type { ExportFormat } from "./bindings/ExportFormat";
 import type { ImportedBeats } from "./bindings/ImportedBeats";
 import type { InputDeviceInfo } from "./bindings/InputDeviceInfo";
+import type { Marker } from "./bindings/Marker";
 import type { MasterBus } from "./bindings/MasterBus";
 import type { OpenedProject } from "./bindings/OpenedProject";
 import type { OpenedStem } from "./bindings/OpenedStem";
@@ -26,8 +30,18 @@ import type { RecordedSample } from "./bindings/RecordedSample";
 import type { RecordingSource } from "./bindings/RecordingSource";
 import type { RowSound } from "./bindings/RowSound";
 import type { SavedPattern } from "./bindings/SavedPattern";
+import type { SynthPatch } from "./bindings/SynthPatch";
 import type { SynthVoice } from "./bindings/SynthVoice";
+import type { SynthWave } from "./bindings/SynthWave";
 import type { TrackFx } from "./bindings/TrackFx";
+import type { EqSettings } from "./bindings/EqSettings";
+import type { DriveSettings } from "./bindings/DriveSettings";
+import type { DriveMode } from "./bindings/DriveMode";
+import type { CompSettings } from "./bindings/CompSettings";
+import type { StepDivision } from "./bindings/StepDivision";
+import type { GainMatch } from "./bindings/GainMatch";
+import type { LoudnessReading } from "./bindings/LoudnessReading";
+import type { LoudnessReport } from "./bindings/LoudnessReport";
 import type { TransportState } from "./bindings/TransportState";
 import type { TuneInfo } from "./bindings/TuneInfo";
 import type { VocalAnalysis } from "./bindings/VocalAnalysis";
@@ -35,6 +49,9 @@ import type { VocalPreview } from "./bindings/VocalPreview";
 import type { WorkspaceInfo } from "./bindings/WorkspaceInfo";
 
 export type {
+  AutomationLane,
+  AutomationParam,
+  AutomationPoint,
   BeatTrack,
   BeatsFile,
   BitDepth,
@@ -43,6 +60,7 @@ export type {
   ExportFormat,
   ImportedBeats,
   InputDeviceInfo,
+  Marker,
   MasterBus,
   OpenedProject,
   OpenedStem,
@@ -50,6 +68,7 @@ export type {
   Pattern,
   PatternRow,
   PatternSection,
+  StepDivision,
   PeakData,
   Phrase,
   PreviewState,
@@ -60,8 +79,17 @@ export type {
   RecordingSource,
   RowSound,
   SavedPattern,
+  SynthPatch,
   SynthVoice,
+  SynthWave,
   TrackFx,
+  EqSettings,
+  DriveSettings,
+  DriveMode,
+  CompSettings,
+  GainMatch,
+  LoudnessReading,
+  LoudnessReport,
   TransportState,
   TuneInfo,
   VocalAnalysis,

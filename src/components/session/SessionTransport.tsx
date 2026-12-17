@@ -1,4 +1,6 @@
+import { runCommand } from "../../state/commands";
 import { hide, show, useDialogs } from "../../state/dialogs";
+import { useLoop } from "../../state/loop";
 import { stopPlayback, togglePlay } from "../../state/playback";
 import { useDuration } from "../../state/session";
 import { playhead, useTransport } from "../../state/transport";
@@ -11,6 +13,7 @@ export function SessionTransport() {
   const duration = useDuration();
   const transportPanel = useDialogs((s) => s.transportPanel);
   const zoomPanel = useDialogs((s) => s.zoomPanel);
+  const looping = useLoop((s) => s.enabled);
 
   return (
     <>
@@ -21,6 +24,8 @@ export function SessionTransport() {
         onPlayPause={togglePlay}
         onStop={stopPlayback}
         onRecord={() => show("recording")}
+        looping={looping}
+        onLoop={() => void runCommand("loop", "keys")}
         onZoomIn={() => zoomBy(0.5)}
         onZoomOut={() => zoomBy(2)}
         onFit={fitAll}

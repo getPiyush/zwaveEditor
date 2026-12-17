@@ -150,14 +150,14 @@ pub fn mix_fx_with(tracks: &[FxSource], sample_rate: u32, progress: &Progress) -
     let tracks: Vec<FxSource> = tracks
         .iter()
         .map(|(audio, gain, offset, fx)| {
-            let fx = fx.map(TrackFx::sanitized).filter(TrackFx::is_active);
+            let fx = fx.clone().map(TrackFx::sanitized).filter(TrackFx::is_active);
             (Arc::clone(audio), *gain, *offset, fx)
         })
         .collect();
     let duration = tracks
         .iter()
         .map(|(audio, _, offset, fx)| {
-            offset + audio.duration_secs() + fx.map(|f| f.tail_secs()).unwrap_or(0.0)
+            offset + audio.duration_secs() + fx.as_ref().map(|f| f.tail_secs()).unwrap_or(0.0)
         })
         .fold(0.0f64, f64::max);
     let frames = (duration * sample_rate as f64).round() as usize;
@@ -169,7 +169,7 @@ pub fn mix_fx_with(tracks: &[FxSource], sample_rate: u32, progress: &Progress) -
     for (index, (audio, gain, offset, fx)) in tracks.iter().enumerate() {
         let this_track = progress.share(index, count);
         let source_rate = audio.sample_rate as f64;
-        let mut state = fx.map(|_| FxState::new(sample_rate as f64));
+        let mut state = fx.as_ref().map(|_| FxState::new(sample_rate as f64));
         // Nothing to read before the track starts.
         let first = ((offset * sample_rate as f64).floor() as usize).min(frames);
         for frame in first..frames {
@@ -182,7 +182,7 @@ pub fn mix_fx_with(tracks: &[FxSource], sample_rate: u32, progress: &Progress) -
                 l
             };
             let (l, r) = match (fx, state.as_mut()) {
-                (Some(fx), Some(state)) => state.process(fx, l, r),
+                (Some(fx), Some(state)) => state.process(fx, l, r, frame as f64 / sample_rate as f64, frame as f64 / sample_rate as f64 - offset),
                 _ => (l, r),
             };
             left[frame] += l;
@@ -205,6 +205,13 @@ mod tests {
             feedback: 0.0,
             wet: 1.0,
             dry: 1.0,
+            duck: 0.0,
+            duck_release: 0.5,
+            bpm: 0.0,
+            eq: Default::default(),
+            drive: Default::default(),
+            comp: Default::default(),
+            lanes: Vec::new(),
         };
         let click = Arc::new(DecodedAudio {
             channels: vec![vec![0.5, 0.0, 0.0, 0.0]],

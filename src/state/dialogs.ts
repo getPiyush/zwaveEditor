@@ -10,7 +10,10 @@ interface DialogsState {
   recording: boolean;
   repeat: boolean;
   adjustWave: boolean;
+  slice: boolean;
   makeStem: boolean;
+  /** Beat mode: start a song from a genre template. */
+  templates: boolean;
   /** The close prompt: shown when the window is asked to close with work unsaved. */
   closePrompt: boolean;
   /** The menu's Record and Zoom items open these control panels under the header. */
@@ -38,7 +41,9 @@ export const useDialogs = create<DialogsState>(() => ({
   recording: false,
   repeat: false,
   adjustWave: false,
+  slice: false,
   makeStem: false,
+  templates: false,
   closePrompt: false,
   transportPanel: false,
   zoomPanel: false,

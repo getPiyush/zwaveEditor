@@ -1,10 +1,13 @@
 import { recoveryPromptOpen, show, toggle, useDialogs } from "./dialogs";
-import { applyEdit, canPaste, copy, paste, redo, selectAll, setSelection, undo, useEditing } from "./editing";
+import { applyEdit, canPaste, clearPickedBeats, copy, paste, redo, selectAll, setSelection, undo, useEditing } from "./editing";
 import { redoLabelNow as redoLabel, undoLabelNow as undoLabel } from "./history";
 import { stopPlayback, togglePlay } from "./playback";
 import { closeEverything, openProjectDialog, quickSave, saveAs } from "./project";
 import { canSave, sessionDuration, useSession } from "./session";
-import { seek, useTransport } from "./transport";
+import { playhead, seek, useTransport } from "./transport";
+import { loopAround } from "../lib/loop";
+import { useBeat } from "./beat";
+import { setLoop, toggleLoop, useLoop } from "./loop";
 import { fitAll, zoomBy } from "./view";
 
 /**
@@ -75,7 +78,12 @@ export const COMMANDS = {
   crop: { run: when(hasSelection, () => applyEdit("crop")), enabled: hasSelection },
   repeat: { run: when(hasSelection, () => show("repeat")), enabled: hasSelection },
   adjust: { run: when(hasSelection, () => show("adjustWave")), enabled: hasSelection },
-  "clear-selection": { run: () => setSelection(null) },
+  "clear-selection": {
+    run: () => {
+      setSelection(null);
+      clearPickedBeats();
+    },
+  },
 
   // View
   "zoom-in": { run: () => zoomBy(0.5), enabled: hasDuration },
@@ -100,11 +108,42 @@ export const COMMANDS = {
     },
     enabled: () => transport().ready && !transport().playing,
   },
+  loop: {
+    run: () => {
+      if (!toggleLoop()) loopHere();
+    },
+    enabled: hasDuration,
+    label: () => (useLoop.getState().enabled ? "Stop Looping" : "Loop"),
+  },
+  "loop-here": { run: loopHere, enabled: hasDuration },
   "go-start": { run: () => seek(0), enabled: hasDuration },
   "go-end": { run: () => seek(sessionDuration(session().tracks)), enabled: hasDuration },
 } satisfies Record<string, Command>;
 
 export type CommandId = keyof typeof COMMANDS;
+
+/**
+ * Loops the selection, or else the section (or in beat mode the bar) the
+ * playhead is in.
+ */
+function loopHere(): boolean {
+  const { selection } = useEditing.getState();
+  const track = selection && session().tracks.find((t) => t.clip.id === selection.clipId);
+  if (selection && track && selection.end > selection.start) {
+    setLoop({ start: track.offset + selection.start, end: track.offset + selection.end });
+    return true;
+  }
+  const { mode, beat } = useBeat.getState();
+  const region = loopAround(
+    playhead.get(),
+    session().markers,
+    sessionDuration(session().tracks),
+    mode === "beat" ? beat : undefined,
+  );
+  if (!region) return false;
+  setLoop(region);
+  return true;
+}
 
 /** While a question is open, nothing else should touch the session. */
 export function blockedByPrompt(): boolean {

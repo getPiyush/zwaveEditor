@@ -18,18 +18,24 @@ import {
   renameClip,
   renderMix,
   renderPattern,
+  renderTransition,
   setMix,
   transportPause,
   transportSeek,
   transportState,
 } from "../lib/api";
-import { floorToBar, newPatternId, samePattern } from "../lib/beat";
+import { barSeconds, floorToBar, newPatternId, samePattern } from "../lib/beat";
+import { setFxTempo } from "../lib/fx";
+import { nextMarkerName } from "../lib/markers";
+import type { TemplatePlan } from "../lib/templates";
+import { transitionStart, type TransitionChoice } from "../lib/transition";
 import { mixKey, newStemId, stemFamily, stemsUsedBy } from "../lib/stem";
 import { moveItem } from "../lib/useReorder";
 import { trackEnd } from "../lib/waveform";
 import type {
   BeatTrack,
   ClipInfo,
+  Marker,
   NewTrackSource,
   Pattern,
   ProjectItem,
@@ -73,6 +79,8 @@ interface SessionState {
   stems: Stem[];
   /** The stems opened, outermost first. Empty at the session's top level. */
   stemTrail: StemLevel[];
+  /** Where the song's sections start (Intro, Build, Drop…), in time order. */
+  markers: Marker[];
   /** A stem is being mixed down. */
   mixingStem: boolean;
   /** The file being imported right now, if any. */
@@ -87,7 +95,7 @@ interface SessionState {
 }
 
 /** Everything a saved project records, to tell whether the session has moved on from it. */
-export function sessionSnapshot(tracks: Track[], patterns: SavedPattern[], stems: Stem[]): string {
+export function sessionSnapshot(tracks: Track[], patterns: SavedPattern[], stems: Stem[], markers: Marker[] = []): string {
   const staged = (list: Track[]) =>
     list.map((track) => [
       track.clip.id,
@@ -106,6 +114,7 @@ export function sessionSnapshot(tracks: Track[], patterns: SavedPattern[], stems
     staged(tracks),
     patterns,
     stemsUsedBy(tracks, stems).map((stem) => [stem.id, staged(stem.tracks)]),
+    markers,
   ]);
 }
 
@@ -116,6 +125,7 @@ export const useSession = create<SessionState>(() => ({
   patterns: [],
   stems: [],
   stemTrail: [],
+  markers: [],
   mixingStem: false,
   importing: null,
   isDragging: false,
@@ -136,16 +146,27 @@ export function sessionDuration(tracks: Track[]): number {
 
 // The snapshot is a JSON string of the whole session, so it is worth not
 // rebuilding for every component that asks. Kept for the last inputs seen.
-let snapshotCache: { tracks: Track[]; patterns: SavedPattern[]; stems: Stem[]; value: string } | null =
-  null;
+let snapshotCache: {
+  tracks: Track[];
+  patterns: SavedPattern[];
+  stems: Stem[];
+  markers: Marker[];
+  value: string;
+} | null = null;
 
-export function snapshotOf(state: Pick<SessionState, "tracks" | "patterns" | "stems">): string {
+export function snapshotOf(state: Pick<SessionState, "tracks" | "patterns" | "stems" | "markers">): string {
   const c = snapshotCache;
-  if (c && c.tracks === state.tracks && c.patterns === state.patterns && c.stems === state.stems) {
+  if (
+    c &&
+    c.tracks === state.tracks &&
+    c.patterns === state.patterns &&
+    c.stems === state.stems &&
+    c.markers === state.markers
+  ) {
     return c.value;
   }
-  const value = sessionSnapshot(state.tracks, state.patterns, state.stems);
-  snapshotCache = { tracks: state.tracks, patterns: state.patterns, stems: state.stems, value };
+  const value = sessionSnapshot(state.tracks, state.patterns, state.stems, state.markers);
+  snapshotCache = { tracks: state.tracks, patterns: state.patterns, stems: state.stems, markers: state.markers, value };
   return value;
 }
 
@@ -385,6 +406,34 @@ export function changeTrack(clipId: number, changes: Partial<Track>) {
   );
 }
 
+/** The same settings on several tracks (every copy on a beat's row), as one undo step. */
+export function changeTracks(clipIds: number[], changes: Partial<Track>) {
+  if (clipIds.length === 1) return changeTrack(clipIds[0], changes);
+  const ids = new Set(clipIds);
+  commitTracks(
+    changeLabel(changes),
+    (current) => current.map((track) => (ids.has(track.clip.id) ? { ...track, ...changes } : track)),
+    `tracks:${[...ids].sort((x, y) => x - y).join(",")}:${Object.keys(changes).sort().join(",")}`,
+  );
+}
+
+/**
+ * Moves several tracks at once, as one undo step: a run of moves of the same
+ * tracks (a drag) merges into one.
+ */
+export function moveTracks(offsets: Map<number, number>) {
+  if (offsets.size === 0) return;
+  const ids = [...offsets.keys()].sort((x, y) => x - y).join(",");
+  commitTracks(
+    offsets.size === 1 ? "Move track" : "Move beats",
+    (current) =>
+      current.map((track) =>
+        offsets.has(track.clip.id) ? { ...track, offset: Math.max(0, offsets.get(track.clip.id)!) } : track,
+      ),
+    `move:${ids}`,
+  );
+}
+
 /**
  * Deletes a track, and with a stem track, the stem and every stem inside it.
  * Its clips close once undo no longer needs them.
@@ -401,6 +450,18 @@ export function removeTrack(clipId: number) {
 
 export function reorderTracks(from: number, slot: number) {
   commitTracks("Reorder tracks", (current) => moveItem(current, from, slot));
+}
+
+/** Puts the tracks in this order, by clip id; any left out keep their place at the end. */
+export function orderTracks(clipIds: number[]) {
+  commitTracks("Reorder tracks", (current) => {
+    const byId = new Map(current.map((track) => [track.clip.id, track]));
+    const next = clipIds.flatMap((id) => byId.get(id) ?? []);
+    const placed = new Set(clipIds);
+    const rest = current.filter((track) => !placed.has(track.clip.id));
+    const result = [...next, ...rest];
+    return result.every((track, index) => track === current[index]) ? current : result;
+  });
 }
 
 export function addRecording(clip: ClipInfo) {
@@ -434,7 +495,7 @@ export async function addNewTrack(source: NewTrackSource, offset: number): Promi
 export function closeAll() {
   const before = get();
   const project = { projectName: before.projectName, savedSnapshot: before.savedSnapshot };
-  set({ tracks: [], patterns: [], stems: [], stemTrail: [], error: null, projectName: null });
+  set({ tracks: [], patterns: [], stems: [], stemTrail: [], markers: [], error: null, projectName: null });
   recordSession("Close all", shapeOf(before), shapeOf(get()), undefined, {
     before: project,
     after: { projectName: null, savedSnapshot: before.savedSnapshot },
@@ -446,6 +507,7 @@ export interface SessionContents {
   tracks: Track[];
   patterns: SavedPattern[];
   stems?: Stem[];
+  markers?: Marker[];
 }
 
 /** Swaps the whole session for an opened project's tracks, patterns and stems. Undo starts afresh. */
@@ -456,6 +518,7 @@ export function replaceSession(opened: SessionContents) {
     patterns: opened.patterns,
     stems: opened.stems ?? [],
     stemTrail: [],
+    markers: opened.markers ?? [],
     error: null,
   });
 }
@@ -522,6 +585,100 @@ export async function commitPattern(pattern: Pattern, editor: PatternEditor) {
 }
 
 /**
+ * Places the beat a track was made from once more, as a track of its own just
+ * after the last track made from that pattern, so it can be dragged to leave
+ * whatever gap is wanted. It is rendered from the pattern, with the same mix
+ * and effects. Returns the new track's clip id, or null.
+ */
+export async function duplicateBeat(clipId: number): Promise<number | null> {
+  const { tracks, patterns } = get();
+  const source = tracks.find((t) => t.clip.id === clipId);
+  const saved = patterns.find((p) => p.id === source?.patternId);
+  if (!source || !saved) return null;
+  try {
+    const clip = await runJob(`Rendering ${saved.name}`, (job) =>
+      renderPattern(saved.pattern, source.clip.name, job),
+    );
+    const siblings = get().tracks.filter((t) => t.patternId === saved.id);
+    const offset = Math.max(...siblings.map((t) => t.offset + t.clip.durationSecs), 0);
+    const copy: Track = { ...source, clip, soloed: false, offset };
+    commitTracks("Add beat copy", (current) => {
+      const last = Math.max(...current.map((t, i) => (t.patternId === saved.id ? i : -1)));
+      const next = [...current];
+      next.splice(last < 0 ? next.length : last + 1, 0, copy);
+      return next;
+    });
+    set({ error: null });
+    return clip.id;
+  } catch (err) {
+    fail(err);
+    return null;
+  }
+}
+
+// ----- Section markers -----
+
+/** Markers in time order, so each section runs to the next one. */
+function sortedMarkers(markers: Marker[]): Marker[] {
+  return [...markers].sort((a, b) => a.startSecs - b.startSecs);
+}
+
+let markerCount = 0;
+
+/** Adds a section marker at `startSecs`. Returns its id. */
+export function addMarker(name: string, startSecs: number): string {
+  const id = `m${Date.now().toString(36)}${(markerCount += 1)}`;
+  commit("Add marker", { markers: sortedMarkers([...get().markers, { id, name, startSecs: Math.max(0, startSecs) }]) });
+  return id;
+}
+
+/** Changes a marker's name or start. A drag's moves merge into one undo step. */
+export function changeMarker(id: string, changes: Partial<Pick<Marker, "name" | "startSecs">>) {
+  const label = changes.name !== undefined ? "Rename marker" : "Move marker";
+  commit(
+    label,
+    {
+      markers: sortedMarkers(
+        get().markers.map((m) =>
+          m.id === id ? { ...m, ...changes, startSecs: Math.max(0, changes.startSecs ?? m.startSecs) } : m,
+        ),
+      ),
+    },
+    `marker:${id}:${Object.keys(changes).sort().join(",")}`,
+  );
+}
+
+/** Adds a marker at the playhead (its bar, in beat mode), named as the next section of a song. */
+export async function addMarkerAtPlayhead(): Promise<string> {
+  const at = await playheadNow();
+  const { mode, beat } = useBeat.getState();
+  const start = mode === "beat" ? floorToBar(at, beat.bpm) : at;
+  return addMarker(nextMarkerName(get().markers), start);
+}
+
+export function removeMarker(id: string) {
+  commit("Delete marker", { markers: get().markers.filter((m) => m.id !== id) });
+}
+
+/**
+ * Adds a snare roll, riser, downlifter or impact at the session tempo, placed
+ * around the playhead (see `transitionStart`). Returns its clip id, or null.
+ */
+export async function addTransition(choice: TransitionChoice): Promise<number | null> {
+  const { bpm } = useBeat.getState().beat;
+  try {
+    const clip = await renderTransition(choice.kind, choice.bars, bpm, choice.label);
+    const offset = transitionStart(choice, await playheadNow(), bpm);
+    commitTracks("Add transition", (current) => [...current, newTrack(clip, { offset })]);
+    set({ error: null });
+    return clip.id;
+  } catch (err) {
+    fail(err);
+    return null;
+  }
+}
+
+/**
  * What an action adding things from elsewhere will put in the session, held
  * back until it is done so it all lands as one undo step.
  */
@@ -579,6 +736,58 @@ export async function addGeneratedBeat(beat: {
   ]);
   if (beat.setTempo) changeBeat({ bpm: beat.pattern.bpm });
   set({ error: null });
+}
+
+// ----- Genre templates -----
+
+/**
+ * Adds a genre template: a track per part, a riser on each build and the
+ * song's section markers, after whatever the session holds, as one undo step.
+ * Moves the session to the template's tempo. Returns how many tracks it added.
+ */
+export async function addTemplate(plan: TemplatePlan, name: string): Promise<number> {
+  const bar = barSeconds(plan.bpm);
+  const end = sessionDuration(get().tracks);
+  // After what is there, on a bar line, so the grid lines up with it.
+  const start = end > 0 ? Math.ceil(end / bar - 1e-6) * bar : 0;
+  const rendered: ClipInfo[] = [];
+  try {
+    const patterns: SavedPattern[] = [];
+    const tracks: Track[] = [];
+    for (const part of plan.parts) {
+      const entry: SavedPattern = { id: newPatternId(), name: `${name} ${part.name}`, pattern: part.pattern };
+      const clip = await runJob(`Rendering ${entry.name}`, (job) =>
+        renderPattern(part.pattern, `${entry.name} · ${plan.bpm} BPM`, job),
+      );
+      rendered.push(clip);
+      patterns.push(entry);
+      tracks.push(newTrack(clip, { offset: start, patternId: entry.id, fx: part.fx }));
+    }
+    for (const riser of plan.transitions) {
+      const clip = await renderTransition(riser.kind, riser.bars, plan.bpm, riser.label);
+      rendered.push(clip);
+      tracks.push(newTrack(clip, { offset: start + riser.bar * bar }));
+    }
+    let count = 0;
+    const markers = plan.markers.map((m) => ({
+      id: `m${Date.now().toString(36)}t${(count += 1)}`,
+      name: m.name,
+      startSecs: start + m.bar * bar,
+    }));
+    commit(`Add ${name} template`, {
+      patterns: [...get().patterns, ...patterns],
+      tracks: [...get().tracks, ...tracks],
+      markers: sortedMarkers([...get().markers, ...markers]),
+    });
+    changeBeat({ bpm: plan.bpm });
+    set({ error: null });
+    return tracks.length;
+  } catch (err) {
+    // Nothing was added, so the clips made so far go.
+    rendered.forEach((clip) => void closeClip(clip.id).catch(() => {}));
+    fail(err);
+    return 0;
+  }
 }
 
 // ----- Stems -----
@@ -835,8 +1044,19 @@ export function syncMix(): () => void {
     setMix(tracks).catch(() => {
       /* A track was closed a moment ago; the next publish corrects it. */
     });
+  setFxTempo(useBeat.getState().beat.bpm);
   void publish(get().tracks);
-  return useSession.subscribe((state, prev) => {
+  const stopTracks = useSession.subscribe((state, prev) => {
     if (state.tracks !== prev.tracks) void publish(state.tracks);
   });
+  // Ducking follows the tempo, so a new tempo is sent to every ducked track.
+  const stopTempo = useBeat.subscribe((state, prev) => {
+    if (state.beat.bpm === prev.beat.bpm) return;
+    setFxTempo(state.beat.bpm);
+    if (get().tracks.some((track) => (track.fx?.duck ?? 0) > 0)) void publish(get().tracks);
+  });
+  return () => {
+    stopTracks();
+    stopTempo();
+  };
 }

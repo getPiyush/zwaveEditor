@@ -4,6 +4,7 @@ import { blockedByPrompt, COMMANDS, runCommand, type Command, type CommandId } f
 import { useDialogs } from "./dialogs";
 import { useEditing } from "./editing";
 import { useHistory } from "./history";
+import { useLoop } from "./loop";
 import { useSession } from "./session";
 import { useTransport } from "./transport";
 
@@ -29,6 +30,8 @@ const MENU_ITEMS: CommandId[] = [
   "play",
   "stop",
   "record",
+  "loop",
+  "loop-here",
   "go-start",
   "go-end",
 ];
@@ -89,7 +92,7 @@ export function connectNativeMenu(): () => void {
     queueMicrotask(sync);
   };
   schedule();
-  const stops = [useSession, useEditing, useHistory, useTransport, useDialogs].map((store) =>
+  const stops = [useSession, useEditing, useHistory, useTransport, useDialogs, useLoop].map((store) =>
     store.subscribe(schedule),
   );
   return () => {

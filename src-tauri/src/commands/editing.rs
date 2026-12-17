@@ -1,6 +1,8 @@
 //! Editing a clip's audio: every range edit, copy and paste, undo and redo.
 
 use super::*;
+use super::recordings::RecordedSample;
+use crate::audio::slice;
 
 /// Removes the selected span, closing the gap.
 #[tauri::command]
@@ -229,6 +231,101 @@ pub async fn adjust_time(
         let (start, end) = edit::frame_range(audio, start_secs, end_secs);
         edit::adjust_time(audio, start, end, factor)
     }).await
+}
+
+/// Makes the range `factor` times as long, keeping its pitch.
+#[tauri::command]
+pub async fn stretch_range(
+    app: AppHandle,
+    clip_id: u64,
+    start_secs: f64,
+    end_secs: f64,
+    factor: f64,
+    job: Option<u64>,
+) -> Result<ClipInfo, CommandError> {
+    let (progress, guard) = start_job(&app, job);
+    let result = edit_clip(app, clip_id, move |audio| {
+        let (start, end) = edit::frame_range(audio, start_secs, end_secs);
+        edit::stretch_range(audio, start, end, factor, &progress)
+    })
+    .await;
+    drop(guard);
+    result
+}
+
+/// Moves the range's pitch by `semitones`, keeping its length.
+#[tauri::command]
+pub async fn shift_pitch(
+    app: AppHandle,
+    clip_id: u64,
+    start_secs: f64,
+    end_secs: f64,
+    semitones: f64,
+    job: Option<u64>,
+) -> Result<ClipInfo, CommandError> {
+    let (progress, guard) = start_job(&app, job);
+    let result = edit_clip(app, clip_id, move |audio| {
+        let (start, end) = edit::frame_range(audio, start_secs, end_secs);
+        edit::shift_pitch_range(audio, start, end, semitones, &progress)
+    })
+    .await;
+    drop(guard);
+    result
+}
+
+/// Where the hits in the range start, in seconds from its start: the first
+/// is always 0. `sensitivity` runs from 0 (only the biggest) to 1 (every one).
+#[tauri::command]
+pub async fn detect_onsets(
+    app: AppHandle,
+    clip_id: u64,
+    start_secs: f64,
+    end_secs: f64,
+    sensitivity: f32,
+) -> Result<Vec<f64>, CommandError> {
+    off_main(app, move |app| {
+        let audio = app
+            .state::<ClipStore>()
+            .audio(clip_id)
+            .ok_or_else(|| crate::error::clip_not_open(clip_id))?;
+        let (start, end) = edit::frame_range(&audio, start_secs, end_secs);
+        if end <= start {
+            return Err("nothing is selected".to_string());
+        }
+        let selected: Vec<Vec<f32>> = audio.channels.iter().map(|c| c[start..end.min(c.len())].to_vec()).collect();
+        let rate = audio.sample_rate as f64;
+        Ok(slice::detect_onsets(&selected, audio.sample_rate, sensitivity)
+            .into_iter()
+            .map(|frame| frame as f64 / rate)
+            .collect())
+    })
+    .await
+}
+
+/// Saves the range as a sound for pattern rows, as a recorded sample is, so a
+/// chopped loop can play its slices.
+#[tauri::command]
+pub async fn save_range_as_sample(
+    app: AppHandle,
+    clip_id: u64,
+    start_secs: f64,
+    end_secs: f64,
+    name: String,
+) -> Result<RecordedSample, CommandError> {
+    off_main(app, move |app| {
+        let audio = app
+            .state::<ClipStore>()
+            .audio(clip_id)
+            .ok_or_else(|| crate::error::clip_not_open(clip_id))?;
+        let (start, end) = edit::frame_range(&audio, start_secs, end_secs);
+        let range = edit::copy_range(&audio, start, end)?;
+        let path = workspace::save_sample_as(&app.state::<Workspace>().samples_dir(), &range, &name)?;
+        Ok(RecordedSample {
+            name: path.file_stem().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default(),
+            path: path.to_string_lossy().to_string(),
+        })
+    })
+    .await
 }
 
 /// Joins a whole audio file onto a clip: after its end, or before its start.

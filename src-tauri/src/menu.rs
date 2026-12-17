@@ -86,6 +86,8 @@ pub fn install<R: Runtime>(app: &App<R>) -> tauri::Result<()> {
             Item("play", "Play / Pause", None),
             Item("stop", "Stop", None),
             Item("record", "Record…", None),
+            Item("loop", "Loop", None),
+            Item("loop-here", "Loop Selection or Section", None),
             Item("go-start", "Go to Start", None),
             Item("go-end", "Go to End", None),
         ],

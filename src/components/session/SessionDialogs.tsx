@@ -1,7 +1,7 @@
 import { stopRecording } from "../../lib/api";
 import { nextStemName, stemsUsedBy } from "../../lib/stem";
 import { xToTime } from "../../lib/waveform";
-import { useBeatSettings, usePatternDraftOpen } from "../../state/beat";
+import { openPattern, useBeat, useBeatSettings, usePatternDraftOpen } from "../../state/beat";
 import { hide, setProjectDialog, useDialogs } from "../../state/dialogs";
 import {
   addFromProject,
@@ -11,6 +11,7 @@ import {
   repeatSelection,
   setSelection,
   useEditing,
+  useSelectedTrack,
 } from "../../state/editing";
 import {
   changeWorkspace,
@@ -32,6 +33,7 @@ import {
   useDuration,
   useHasUnsavedWork,
   useInsideStem,
+  addTemplate,
   useSession,
 } from "../../state/session";
 import { playhead } from "../../state/transport";
@@ -39,12 +41,15 @@ import { setTuneDrop, useView } from "../../state/view";
 import type { TuneDrop } from "../../types";
 import { AddTrackDialog } from "../AddTrackDialog";
 import { AdjustWaveDialog } from "../AdjustWaveDialog";
+import { SliceDialog } from "../SliceDialog";
 import { ConfirmDialog } from "../ConfirmDialog";
 import { ExportDialog } from "../ExportDialog";
 import { ProjectDialog } from "../ProjectDialog";
 import { RecordingDialog } from "../RecordingDialog";
 import { RepeatDialog } from "../RepeatDialog";
 import { StemDialog } from "../StemDialog";
+import { TemplateDialog } from "../TemplateDialog";
+import { planTemplate } from "../../lib/templates";
 import { TunesPanel } from "../TunesPanel";
 
 /** Every dialog, panel and prompt the session can open. Each renders only while open. */
@@ -57,8 +62,10 @@ export function SessionDialogs() {
       <Recording />
       <AddTrack />
       <MakeStem />
+      <Templates />
       <Repeat />
       <AdjustWave />
+      <Slice />
       <RecoveryPrompt />
       <ClosePrompt />
     </>
@@ -110,6 +117,7 @@ function Project() {
   const tracks = useSession((s) => s.tracks);
   const patterns = useSession((s) => s.patterns);
   const stems = useSession((s) => s.stems);
+  const markers = useSession((s) => s.markers);
   const projectName = useSession((s) => s.projectName);
   if (!mode) return null;
   return (
@@ -118,10 +126,11 @@ function Project() {
       tracks={tracks}
       patterns={patterns}
       stems={stemsUsedBy(tracks, stems)}
+      markers={markers}
       currentName={projectName}
       workspace={workspace}
       onWorkspaceChange={changeWorkspace}
-      onSaved={(name) => savedAs(name, snapshotOf({ tracks, patterns, stems }))}
+      onSaved={(name) => savedAs(name, snapshotOf({ tracks, patterns, stems, markers }))}
       onOpened={openedProject}
       onImported={importedBeats}
       onClose={() => setProjectDialog(null)}
@@ -212,6 +221,21 @@ function MakeStem() {
   );
 }
 
+function Templates() {
+  const open = useDialogs((s) => s.templates);
+  const hasTracks = useSession((s) => s.tracks.length > 0);
+  if (!open) return null;
+  return (
+    <TemplateDialog
+      hasTracks={hasTracks}
+      onCreate={async (genre, key) => {
+        await addTemplate(planTemplate(genre, key), genre.label);
+      }}
+      onClose={() => hide("templates")}
+    />
+  );
+}
+
 function Repeat() {
   const open = useDialogs((s) => s.repeat);
   const selection = useEditing((s) => s.selection);
@@ -219,11 +243,34 @@ function Repeat() {
   return <RepeatDialog selection={selection} onRepeat={repeatSelection} onClose={() => hide("repeat")} />;
 }
 
+function Slice() {
+  const open = useDialogs((s) => s.slice);
+  const selection = useEditing((s) => s.selection);
+  const track = useSelectedTrack();
+  const bpm = useBeat((s) => s.beat.bpm);
+  if (!open || !selection || !track || selection.end <= selection.start) return null;
+  return (
+    <SliceDialog
+      selection={selection}
+      clip={track.clip}
+      bpm={bpm}
+      onChop={(pattern) => {
+        hide("slice");
+        openPattern(pattern);
+      }}
+      onClose={() => hide("slice")}
+    />
+  );
+}
+
 function AdjustWave() {
   const open = useDialogs((s) => s.adjustWave);
   const selection = useEditing((s) => s.selection);
+  const bpm = useBeat((s) => s.beat.bpm);
   if (!open || !selection) return null;
-  return <AdjustWaveDialog selection={selection} onClipUpdated={clipEdited} onClose={() => hide("adjustWave")} />;
+  return (
+    <AdjustWaveDialog selection={selection} bpm={bpm} onClipUpdated={clipEdited} onClose={() => hide("adjustWave")} />
+  );
 }
 
 /** When an autosave was made, in words. */

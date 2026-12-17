@@ -24,7 +24,7 @@ const api = vi.hoisted(() => ({
 }));
 vi.mock("../lib/api", () => api);
 
-const { useSession, changeTrack, removeTrack, editSelection, renameTrack, openStem, leaveStems, closeAll } =
+const { useSession, changeTrack, changeTracks, moveTracks, orderTracks, removeTrack, editSelection, renameTrack, openStem, leaveStems, closeAll } =
   await import("./session");
 const { useHistory, undo, redo, collectClips, clearHistory } = await import("./history");
 
@@ -82,6 +82,30 @@ describe("session-wide undo", () => {
     expect(tracks()[0].gain).toBe(0.5);
     await redo();
     expect(tracks()[1].muted).toBe(true);
+  });
+
+  it("changes every copy on a beat's row in one step, and reorders by id", async () => {
+    useSession.setState({ tracks: [track(1), track(2), track(3)] });
+    changeTracks([1, 3], { muted: true });
+    changeTracks([1, 3], { gain: 0.6 });
+    changeTracks([1, 3], { gain: 0.4 });
+    expect(tracks().map((t) => [t.muted, t.gain])).toEqual([
+      [true, 0.4],
+      [false, 1],
+      [true, 0.4],
+    ]);
+    expect(labels()).toEqual(["Mute", "Volume"]);
+
+    orderTracks([3, 1]);
+    expect(tracks().map((t) => t.clip.id)).toEqual([3, 1, 2]);
+    await undo();
+    expect(tracks().map((t) => t.clip.id)).toEqual([1, 2, 3]);
+  });
+
+  it("leaves no step for a drag that ends back where it began", () => {
+    moveTracks(new Map([[1, 4]]));
+    moveTracks(new Map([[1, 0]]));
+    expect(labels()).toEqual([]);
   });
 
   it("undoes audio edits in Rust, in order across tracks", async () => {

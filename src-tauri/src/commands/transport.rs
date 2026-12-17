@@ -64,6 +64,12 @@ pub fn transport_seek(seconds: f64, engine: State<AudioEngine>) {
     engine.mixer.seek(seconds);
 }
 
+/// Sets the stretch playback loops round; no end means no loop.
+#[tauri::command]
+pub fn transport_set_loop(start: Option<f64>, end: Option<f64>, engine: State<AudioEngine>) {
+    engine.mixer.set_loop(start.zip(end));
+}
+
 #[tauri::command]
 pub fn transport_state(engine: State<AudioEngine>) -> TransportState {
     let status = engine.status();
@@ -167,6 +173,18 @@ pub fn preview_state(engine: State<AudioEngine>) -> PreviewState {
         position_secs: engine.mixer.preview_position(),
         duration_secs: engine.mixer.preview_duration(),
     }
+}
+
+/// The loudness of what is playing, as last measured by the audio callback.
+#[tauri::command]
+pub fn transport_meter(engine: State<AudioEngine>) -> LoudnessReading {
+    engine.mixer.meter.reading()
+}
+
+/// Starts the integrated loudness, range and peaks over.
+#[tauri::command]
+pub fn transport_reset_meter(engine: State<AudioEngine>) {
+    engine.mixer.meter.reset();
 }
 
 /// Sets the master bus: gain on the summed mix, and whether to limit it.
