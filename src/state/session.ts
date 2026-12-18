@@ -585,6 +585,17 @@ export async function commitPattern(pattern: Pattern, editor: PatternEditor) {
 }
 
 /**
+ * Gives a kept pattern a new length, with its gaps, and re-renders every
+ * track made from it, as one undoable change.
+ */
+export async function setPatternLength(patternId: string, length: Pick<Pattern, "bars" | "sections">) {
+  const saved = get().patterns.find((p) => p.id === patternId);
+  if (!saved) return;
+  const pattern: Pattern = { ...saved.pattern, bars: length.bars, sections: length.sections };
+  await commitPattern(pattern, { pattern, patternId, updating: true });
+}
+
+/**
  * Places the beat a track was made from once more, as a track of its own just
  * after the last track made from that pattern, so it can be dragged to leave
  * whatever gap is wanted. It is rendered from the pattern, with the same mix
