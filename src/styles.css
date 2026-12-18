@@ -2028,6 +2028,171 @@ button:disabled {
   border-color: var(--danger, #d64545);
 }
 
+/* The pattern's length as blocks that play or rest, under the toolbar. */
+.length-strip {
+  display: flex;
+  align-items: flex-end;
+  gap: 10px;
+  padding: 8px 20px 10px;
+  border-bottom: 1px solid var(--border);
+}
+
+.length-strip__scroll {
+  flex: 1;
+  min-width: 0;
+  overflow-x: auto;
+}
+
+.length-strip__inner {
+  position: relative;
+}
+
+.length-strip__ruler {
+  position: relative;
+  height: 14px;
+  font-size: 10px;
+  color: var(--text-dim);
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+}
+
+.length-strip__tick {
+  position: absolute;
+  top: 0;
+  padding-left: 3px;
+  border-left: 1px solid var(--border);
+  line-height: 14px;
+}
+
+.section-blocks {
+  position: relative;
+  height: 30px;
+  touch-action: none;
+}
+
+.section-blocks__block {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  box-sizing: border-box;
+  border: 1px solid var(--accent);
+  border-radius: 6px;
+  background: color-mix(in srgb, var(--accent) 35%, var(--surface));
+  color: var(--text);
+  font-size: 11px;
+  cursor: grab;
+  user-select: none;
+  overflow: hidden;
+  transition: left 80ms ease-out;
+}
+
+.section-blocks__block:focus-visible {
+  outline: 2px solid var(--accent-soft);
+  outline-offset: 1px;
+}
+
+.section-blocks__block--gap {
+  border: 1px dashed var(--text-dim);
+  background: repeating-linear-gradient(
+    135deg,
+    transparent 0 5px,
+    color-mix(in srgb, var(--text-dim) 18%, transparent) 5px 7px
+  );
+  color: var(--text-dim);
+}
+
+.section-blocks__block--moving {
+  cursor: grabbing;
+  z-index: 1;
+  box-shadow: 0 0 0 2px var(--accent-soft);
+  transition: none;
+}
+
+.section-blocks__label {
+  white-space: nowrap;
+  pointer-events: none;
+}
+
+.section-blocks__tools {
+  position: absolute;
+  z-index: 1;
+  top: 50%;
+  right: 10px;
+  display: flex;
+  gap: 2px;
+  transform: translateY(-50%);
+  opacity: 0;
+}
+
+.section-blocks__block:hover .section-blocks__tools,
+.section-blocks__block:focus-visible .section-blocks__tools {
+  opacity: 1;
+}
+
+.section-blocks__tools button {
+  padding: 0 4px;
+  border: 1px solid transparent;
+  border-radius: 3px;
+  background: color-mix(in srgb, var(--surface) 80%, transparent);
+  color: inherit;
+  font-size: 11px;
+  line-height: 14px;
+  cursor: pointer;
+}
+
+.section-blocks__tools button:hover {
+  border-color: var(--accent-soft);
+}
+
+/* Grips at both ends of a block: drag to resize it from that side. */
+.section-blocks__edge {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  width: 9px;
+  cursor: ew-resize;
+}
+
+.section-blocks__edge::after {
+  content: "";
+  position: absolute;
+  top: 25%;
+  bottom: 25%;
+  left: 3px;
+  width: 3px;
+  border-left: 1px solid currentColor;
+  border-right: 1px solid currentColor;
+  opacity: 0.45;
+}
+
+.section-blocks__edge--start {
+  left: 0;
+}
+
+.section-blocks__edge--end {
+  right: 0;
+}
+
+.section-blocks__edge:hover {
+  background: color-mix(in srgb, var(--accent-soft) 45%, transparent);
+}
+
+.section-blocks__edge:hover::after {
+  opacity: 1;
+}
+
+.section-blocks__block--gap {
+  cursor: ew-resize;
+}
+
+.length-strip__add {
+  display: flex;
+  gap: 6px;
+  flex-shrink: 0;
+}
+
 .pattern__swing input {
   width: 100px;
 }
@@ -4169,4 +4334,90 @@ button:disabled {
   font-size: 12px;
   line-height: 1.5;
   color: var(--text-dim);
+}
+
+/* Beat mode: a beat's plays and gaps along the bottom of its clip on the timeline. */
+.clip-sections {
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: 2px;
+  height: 20px;
+  z-index: 2;
+  pointer-events: none;
+}
+
+.clip-sections .section-blocks {
+  height: 100%;
+}
+
+.clip-sections .section-blocks__block,
+.clip-sections__add {
+  pointer-events: auto;
+}
+
+.section-blocks--compact .section-blocks__block {
+  border-radius: 3px;
+  font-size: 9px;
+  background: color-mix(in srgb, var(--accent) 30%, transparent);
+}
+
+.section-blocks--compact .section-blocks__block--gap {
+  background: repeating-linear-gradient(
+    135deg,
+    color-mix(in srgb, #0d131d 70%, transparent) 0 4px,
+    color-mix(in srgb, var(--text-dim) 25%, transparent) 4px 6px
+  );
+}
+
+.section-blocks--compact .section-blocks__tools {
+  right: 9px;
+}
+
+.section-blocks--compact .section-blocks__tools button {
+  font-size: 10px;
+  line-height: 12px;
+}
+
+.section-blocks--compact .section-blocks__edge {
+  width: 8px;
+}
+
+.clip-sections--rendering .section-blocks {
+  opacity: 0.55;
+  pointer-events: none;
+}
+
+.clip-sections--rendering .section-blocks__block {
+  pointer-events: none;
+}
+
+.clip-sections__add {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  display: flex;
+  gap: 2px;
+  opacity: 0;
+  transition: opacity 120ms;
+}
+
+.track__lane:hover .clip-sections__add {
+  opacity: 1;
+}
+
+.clip-sections__add button {
+  padding: 0 4px;
+  border: 1px solid var(--border);
+  border-radius: 3px;
+  background: var(--surface-raised);
+  color: var(--text-dim);
+  font-size: 9px;
+  line-height: 1;
+  cursor: pointer;
+}
+
+.clip-sections__add button:hover:not(:disabled) {
+  color: var(--text);
+  border-color: var(--accent);
 }

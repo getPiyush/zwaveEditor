@@ -41,6 +41,8 @@ import { moveItem, useReorder } from "../lib/useReorder";
 import type { Pattern, PatternRow, RecordedSample, StepDivision, SynthVoice } from "../types";
 import { RecordingDialog } from "./RecordingDialog";
 import { ChordTool } from "./ChordTool";
+import { LengthStrip } from "./LengthStrip";
+import { MAX_PATTERN_BARS } from "../lib/sections";
 import { SynthPatchEditor } from "./SynthPatchEditor";
 
 interface Props {
@@ -60,7 +62,7 @@ interface Props {
 }
 
 const MAX_ROWS = 12;
-const MAX_BARS = 200;
+const MAX_BARS = MAX_PATTERN_BARS;
 /** How long edits settle before the preview loop is re-rendered. */
 const PREVIEW_DEBOUNCE_MS = 120;
 
@@ -491,7 +493,7 @@ export function PatternDialog({ initial, bpm, title, isUpdate, note, onCommit, o
               onKeyDown={(event) => {
                 if (event.key === "Enter") event.currentTarget.blur();
               }}
-              title={`1 to ${MAX_BARS} bars. A bar is 4 beats. Add gaps of silence with +, e.g. 2+3gap+3 plays 2 bars, rests 3, then plays 3 from the top.`}
+              title={`1 to ${MAX_BARS} bars. A bar is 4 beats. Shape it in the strip below, or type gaps of silence with +, e.g. 2+3gap+3 plays 2 bars, rests 3, then plays 3 from the top.`}
               aria-label="Pattern length in bars"
             />
             {pattern.sections?.length
@@ -607,6 +609,16 @@ export function PatternDialog({ initial, bpm, title, isUpdate, note, onCommit, o
             </>
           )}
         </div>
+
+        <LengthStrip
+          pattern={pattern}
+          maxBars={MAX_BARS}
+          playBars={longestRow}
+          onChange={(length) => {
+            setBarsDraft(null);
+            setPattern((current) => ({ ...current, bars: length.bars, sections: length.sections }));
+          }}
+        />
 
         {longestPlaying < longestRow &&
           (pattern.sections?.length ? (

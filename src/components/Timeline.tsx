@@ -20,7 +20,9 @@ import {
   xToTime,
   zoomView,
 } from "../lib/waveform";
-import type { AutomationParam, BeatSettings, Marker, Selection, Track, TuneDrop, ViewRange } from "../types";
+import type { AutomationParam, BeatSettings, Marker, SavedPattern, Selection, Track, TuneDrop, ViewRange } from "../types";
+import { ClipSections } from "./ClipSections";
+import type { PatternLength } from "./SectionBlocks";
 import type { LoopRegion } from "../lib/loop";
 import { AutomationLane } from "./AutomationLane";
 import { LoopRow } from "./LoopRow";
@@ -100,6 +102,10 @@ interface Props {
   beat?: BeatSettings;
   /** Beat mode only: reopens a track made in the pattern editor. */
   onTrackEditPattern?: (clipId: number) => void;
+  /** Beat mode only: the kept patterns, for drawing each beat's plays and gaps on its clip. */
+  patterns?: SavedPattern[];
+  /** Beat mode only: gives a pattern a new length and re-renders its beats. */
+  onPatternLength?: (patternId: string, length: PatternLength) => Promise<void>;
   /** Beat mode only: places a pattern track's beat once more, after it. */
   onTrackDuplicateBeat?: (clipId: number) => void;
   /** Beat mode: opens the beat generator with an audio track as the vocal. */
@@ -162,6 +168,8 @@ export function Timeline({
   tuneDrop,
   beat,
   onTrackEditPattern,
+  patterns,
+  onPatternLength,
   onTrackDuplicateBeat,
   onTrackGenerateBeat,
   onTrackOpenStem,
@@ -750,6 +758,22 @@ export function Timeline({
                       bpm={beat.bpm}
                     />
                   ))}
+                {beat &&
+                  onPatternLength &&
+                  members.map((member) => {
+                    const saved = member.patternId ? patterns?.find((p) => p.id === member.patternId) : undefined;
+                    if (!saved || moving?.clipId === member.clip.id) return null;
+                    return (
+                      <ClipSections
+                        key={`sections-${member.clip.id}`}
+                        track={member}
+                        pattern={saved.pattern}
+                        view={view}
+                        laneWidth={laneWidth}
+                        onChange={(length) => onPatternLength(saved.id, length)}
+                      />
+                    );
+                  })}
                 {beat &&
                   members.map(
                     (member) =>

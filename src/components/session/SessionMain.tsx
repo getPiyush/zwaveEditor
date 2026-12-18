@@ -19,6 +19,7 @@ import {
   openStem,
   removeMarker,
   renameTrack,
+  setPatternLength,
   orderTracks,
   changeTracks,
   useDuration,
@@ -48,6 +49,7 @@ function onTimelinePointerDown() {
 /** The timeline and minimap, or the empty screen when there are no tracks. */
 export function SessionMain() {
   const tracks = useSession((s) => s.tracks);
+  const patterns = useSession((s) => s.patterns);
   const mixingStem = useSession((s) => s.mixingStem);
   const isDragging = useSession((s) => s.isDragging);
   const importing = useSession((s) => s.importing);
@@ -99,6 +101,8 @@ export function SessionMain() {
           tuneDrop={tuneDrop}
           beat={beat}
           onTrackEditPattern={beat ? openPatternFor : undefined}
+          patterns={patterns}
+          onPatternLength={beat ? setPatternLength : undefined}
           onTrackDuplicateBeat={beat ? duplicateBeatTrack : undefined}
           onTrackGenerateBeat={beat ? openBeatGenerator : undefined}
           onTrackOpenStem={mixingStem ? undefined : openStemTrack}
